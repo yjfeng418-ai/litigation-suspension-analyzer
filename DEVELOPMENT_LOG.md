@@ -190,6 +190,15 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## Current Stable Version
+
+- **Tag**: `v0.1.0-mvp`
+- **Commit**: `eba57b5`
+- **Status**: MVP 主流程完成，导入流程已修复并验证，working tree clean
+- **Note**: 后续开发应从该标签之后继续，不要覆盖该标签
+
+---
+
 ## 2026-05-24 - Bugfix: Folder Import Filename Sanitization
 
 ### Goal
