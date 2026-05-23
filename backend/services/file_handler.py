@@ -38,11 +38,20 @@ def is_zip(filename: str) -> bool:
 
 
 def save_upload(file_content: bytes, filename: str) -> str:
+    raw = filename or "uploaded_file"
+    normalized = raw.replace("\\", "/")
+    # Reject path traversal
+    if ".." in normalized.split("/"):
+        raise ValueError(f"Unsafe filename: {raw}")
+    safe_name = os.path.basename(normalized)
+    if not safe_name or safe_name == "/":
+        safe_name = "uploaded_file"
+
     os.makedirs(UPLOAD_DIR, exist_ok=True)
-    file_path = os.path.join(UPLOAD_DIR, filename)
+    file_path = os.path.join(UPLOAD_DIR, safe_name)
 
     counter = 1
-    base, ext = os.path.splitext(filename)
+    base, ext = os.path.splitext(safe_name)
     while os.path.exists(file_path):
         file_path = os.path.join(UPLOAD_DIR, f"{base}_{counter}{ext}")
         counter += 1

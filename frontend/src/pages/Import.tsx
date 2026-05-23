@@ -106,7 +106,8 @@ export default function Import() {
   };
 
   const handleUpload = async () => {
-    if (!batchId || selectedEntries.length === 0) return;
+    if (!batchId) { setError('批次创建失败，请返回重新创建'); return; }
+    if (selectedEntries.length === 0) { setError('未选择文件'); return; }
     setUploading(true);
     setError('');
     try {
@@ -115,7 +116,8 @@ export default function Import() {
       form.append('source_platform', sourcePlatform);
       const res = await api.post(`/batches/${batchId}/upload`, form);
       setResult(res.data);
-    } catch {
+    } catch (err: any) {
+      console.error('Upload failed:', err);
       setError('上传失败');
     } finally {
       setUploading(false);

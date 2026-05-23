@@ -190,6 +190,37 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Bugfix: Folder Import Filename Sanitization
+
+### Goal
+
+Fix all imports failing when using folder selection (webkitdirectory). The browser sends relative paths like "文书/xxx.txt" as the filename, which the backend tried to save to non-existent subdirectories.
+
+### Root Cause
+
+`save_upload()` in `file_handler.py` used the raw `filename` from `UploadFile.filename` directly as the save path. With `webkitdirectory`, browsers set `filename` to the relative path within the folder (e.g., "文书/裁定书.txt"), causing `[Errno 2] No such file or directory` when `open()` tried to write to `uploads/文书/裁定书.txt`.
+
+### Fix
+
+Added filename sanitization at the top of `save_upload()`:
+1. Normalize backslashes to forward slashes (cross-platform)
+2. Reject paths containing `..` (path traversal protection)
+3. Extract basename only via `os.path.basename()` (discard relative folder path)
+4. Fallback to "uploaded_file" if basename is empty
+
+### Files Modified
+
+- `backend/services/file_handler.py` — `save_upload()`: +9 lines of sanitization
+
+### Tests / Checks
+
+- Folder path "文书/xxx.txt" → saved as "xxx.txt", success=1 ✓
+- Path traversal "../evil.txt" → rejected with error, failed=1 ✓
+- Existing single-file import: unchanged behavior ✓
+- Frontend: no changes needed (form.append uses File object only, no third arg) ✓
+
+---
+
 ## 2026-05-24 - Tag Status
 
 - **v0.1.0-mvp 标签已撤销**：打标签后发现导入功能全部失败，不符合 MVP 验收标准。标签已通过 `git tag -d v0.1.0-mvp` 删除。commit 保留，未回滚代码。
