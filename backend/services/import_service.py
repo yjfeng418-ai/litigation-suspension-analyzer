@@ -179,23 +179,30 @@ def re_extract_document(document_id: int, db: Session) -> dict:
     if not doc.original_text:
         return {"error": "No original text available"}
 
+    from models.correction_log import CorrectionLog
+
     fields = extract_all_fields(doc.original_text, doc.file_name)
 
     case_record = db.query(CaseRecord).filter(CaseRecord.document_id == document_id).first()
+    manually_corrected = set()
     if case_record:
-        case_record.case_number = fields.get("case_number")
-        case_record.court_name = fields.get("court_name")
-        case_record.court_region = fields.get("court_region")
-        case_record.court_level = fields.get("court_level")
-        case_record.decision_date = fields.get("decision_date")
-        case_record.decision_year = fields.get("decision_year")
-        case_record.document_title = fields.get("document_title")
-        case_record.document_type = fields.get("document_type")
-        case_record.cause_of_action = fields.get("cause_of_action")
-        case_record.procedure_stage = fields.get("procedure_stage")
-        case_record.plaintiff_or_applicant = fields.get("plaintiff_or_applicant")
-        case_record.defendant_or_respondent = fields.get("defendant_or_respondent")
-        case_record.decision_result = fields.get("decision_result")
+        logs = db.query(CorrectionLog).filter(CorrectionLog.case_id == case_record.case_id).all()
+        manually_corrected = {log.field_name for log in logs}
+
+    editable_fields = [
+        "case_number", "court_name", "court_region", "court_level",
+        "decision_date", "decision_year", "document_title", "document_type",
+        "cause_of_action", "procedure_stage", "plaintiff_or_applicant",
+        "defendant_or_respondent", "decision_result",
+    ]
+    skipped = []
+
+    if case_record:
+        for field_name in editable_fields:
+            if field_name in manually_corrected:
+                skipped.append(field_name)
+                continue
+            setattr(case_record, field_name, fields.get(field_name))
     else:
         case_record = CaseRecord(
             document_id=doc.document_id,
@@ -258,4 +265,5 @@ def re_extract_document(document_id: int, db: Session) -> dict:
         db.add(tag)
 
     db.commit()
+    fields["_skipped_manual_corrections"] = skipped
     return fields

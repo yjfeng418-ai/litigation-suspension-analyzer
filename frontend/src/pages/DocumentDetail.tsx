@@ -17,6 +17,7 @@ interface CaseRecord {
   plaintiff_or_applicant: string | null;
   defendant_or_respondent: string | null;
   decision_result: string | null;
+  correction_status: string;
 }
 
 interface LegalBasis {
@@ -48,6 +49,15 @@ interface DocTag {
   confidence_score: number | null;
 }
 
+interface Correction {
+  correction_id: number;
+  field_name: string;
+  old_value: string;
+  new_value: string;
+  corrected_at: string | null;
+  correction_note: string;
+}
+
 interface DocDetail {
   document: {
     document_id: number;
@@ -62,17 +72,41 @@ interface DocDetail {
   legal_bases: LegalBasis[];
   suspension_reason: SuspensionReason | null;
   tags: DocTag[];
+  corrections: Correction[];
 }
+
+const FIELD_LABELS: Record<string, string> = {
+  case_number: '案号',
+  court_name: '法院',
+  court_region: '地区',
+  court_level: '层级',
+  decision_date: '裁定日期',
+  decision_year: '裁定年份',
+  document_title: '文书标题',
+  document_type: '文书类型',
+  cause_of_action: '案由',
+  procedure_stage: '程序阶段',
+  plaintiff_or_applicant: '原告/申请人',
+  defendant_or_respondent: '被告/被申请人',
+  decision_result: '裁定结果',
+};
+
+const EDITABLE_FIELDS = Object.keys(FIELD_LABELS);
 
 export default function DocumentDetail() {
   const { id } = useParams<{ id: string }>();
   const [data, setData] = useState<DocDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [editingField, setEditingField] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveMsg, setSaveMsg] = useState('');
 
   const fetchData = () => {
     if (!id) return;
     api.get(`/batches/documents/${id}`).then((res) => {
       setData(res.data);
+      setEdits({});
       setLoading(false);
     });
   };
@@ -81,79 +115,206 @@ export default function DocumentDetail() {
     fetchData();
   }, [id]);
 
+  const startEdit = (field: string, currentValue: string | null) => {
+    setEditingField(field);
+    setEdits((prev) => ({ ...prev, [field]: currentValue ?? '' }));
+  };
+
+  const handleFieldChange = (field: string, value: string) => {
+    setEdits((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const commitEdit = () => {
+    setEditingField(null);
+  };
+
+  const hasChanges = Object.entries(edits).some(([k, v]) => {
+    const cr = data?.case_record;
+    if (!cr) return false;
+    const orig = (cr as any)[k];
+    return String(orig ?? '') !== v;
+  });
+
+  const handleSave = async () => {
+    if (!id) return;
+    const changed: Record<string, string> = {};
+    const cr = data?.case_record;
+    if (!cr) return;
+    for (const [k, v] of Object.entries(edits)) {
+      const orig = (cr as any)[k];
+      if (String(orig ?? '') !== v) {
+        changed[k] = v;
+      }
+    }
+    if (Object.keys(changed).length === 0 && !statusChange) return;
+
+    setSaving(true);
+    setSaveMsg('');
+    try {
+      await api.put(`/batches/documents/${id}/correct`, {
+        fields: changed,
+        correction_status: statusChange || (data?.case_record?.correction_status ?? '未校对'),
+        correction_note: '',
+      });
+      setStatusChange('');
+      fetchData();
+      setSaveMsg('保存成功');
+    } catch {
+      setSaveMsg('保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const [statusChange, setStatusChange] = useState('');
+
+  const handleStatusAction = async (newStatus: string) => {
+    if (!id) return;
+    setSaving(true);
+    setSaveMsg('');
+    try {
+      const changed: Record<string, string> = {};
+      for (const [k, v] of Object.entries(edits)) {
+        const cr = data?.case_record;
+        if (!cr) continue;
+        const orig = (cr as any)[k];
+        if (String(orig ?? '') !== v) changed[k] = v;
+      }
+      await api.put(`/batches/documents/${id}/correct`, {
+        fields: changed,
+        correction_status: newStatus,
+        correction_note: '',
+      });
+      setStatusChange('');
+      setEdits({});
+      fetchData();
+      setSaveMsg(`已标记为"${newStatus}"`);
+    } catch {
+      setSaveMsg('操作失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleReExtract = async () => {
     if (!id) return;
+    const correctedCount = data?.corrections?.length || 0;
+    if (correctedCount > 0) {
+      const msg = `该文档已有 ${correctedCount} 条人工修改记录。\n\n重新提取将仅覆盖未修改的字段，已人工修改的字段会被保留。\n\n确定继续？`;
+      if (!confirm(msg)) return;
+    } else if (!confirm('重新提取将覆盖当前所有自动识别字段。确定继续？')) {
+      return;
+    }
     setLoading(true);
-    await api.post(`/batches/documents/${id}/re-extract`);
+    const res = await api.post(`/batches/documents/${id}/re-extract`);
+    const skipped = res.data?._skipped_manual_corrections;
+    if (skipped && skipped.length > 0) {
+      setSaveMsg(`重新提取完成。保护了 ${skipped.length} 个人工修正字段: ${skipped.join(', ')}`);
+    } else {
+      setSaveMsg('重新提取完成');
+    }
     fetchData();
+  };
+
+  const handleUndo = async (correctionId: number) => {
+    if (!id) return;
+    if (!confirm('确定撤回此条修改？将恢复到修改前的值。')) return;
+    try {
+      await api.delete(`/batches/corrections/${correctionId}`);
+      fetchData();
+      setSaveMsg('已撤回修改');
+    } catch {
+      setSaveMsg('撤回失败');
+    }
   };
 
   if (loading || !data) return <p>加载中...</p>;
 
   const cr = data.case_record;
   const doc = data.document;
+  const cstatus = cr?.correction_status || '未校对';
+
+  const statusColor: Record<string, string> = {
+    '未校对': '#888',
+    '已修改': '#4a4',
+    '存疑': '#e90',
+    '排除': '#c00',
+  };
 
   return (
     <div>
-      <h1>文档详情</h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <h1>文档校对</h1>
+        <span style={{
+          background: statusColor[cstatus] || '#888', color: '#fff',
+          padding: '4px 12px', borderRadius: 4, fontWeight: 'bold',
+        }}>{cstatus}</span>
+      </div>
       <p>
-        <Link to={`/batches/${doc?.batch_id || ''}`}>返回批次</Link>
+        <Link to={`/batches/${doc.batch_id}`}>返回批次</Link>
+        {' | '}
+        文件名: {doc.file_name} | 类型: {doc.file_type}
+        {cr?.case_number && ` | 案号: ${cr.case_number}`}
       </p>
 
       <div style={{ display: 'flex', gap: 20 }}>
         {/* Left: Original Text */}
         <div style={{ flex: 1, border: '1px solid #ccc', padding: 10 }}>
           <h3>原文</h3>
-          <p><strong>文件名:</strong> {doc.file_name}</p>
-          <p><strong>类型:</strong> {doc.file_type} | <strong>状态:</strong> {doc.import_status}</p>
-          <pre style={{ whiteSpace: 'pre-wrap', maxHeight: '70vh', overflow: 'auto', background: '#f5f5f5', padding: 8 }}>
+          <pre style={{ whiteSpace: 'pre-wrap', maxHeight: '75vh', overflow: 'auto', background: '#f5f5f5', padding: 8, fontSize: '0.9em' }}>
             {doc.original_text || '(无文本)'}
           </pre>
         </div>
 
-        {/* Right: Extracted Fields */}
-        <div style={{ flex: 1, border: '1px solid #ccc', padding: 10 }}>
-          <h3>提取字段</h3>
+        {/* Right: Editable Fields */}
+        <div style={{ flex: 1, border: '1px solid #ccc', padding: 10, maxHeight: '75vh', overflow: 'auto' }}>
+          <h3>结构化字段（点击值可编辑）</h3>
           {cr ? (
             <table>
               <tbody>
-                <tr><td><strong>案号</strong></td><td>{cr.case_number || '-'}</td></tr>
-                <tr><td><strong>法院</strong></td><td>{cr.court_name || '-'}</td></tr>
-                <tr><td><strong>地区</strong></td><td>{cr.court_region || '-'}</td></tr>
-                <tr><td><strong>层级</strong></td><td>{cr.court_level || '-'}</td></tr>
-                <tr><td><strong>裁定日期</strong></td><td>{cr.decision_date || '-'}</td></tr>
-                <tr><td><strong>裁定年份</strong></td><td>{cr.decision_year || '-'}</td></tr>
-                <tr><td><strong>文书标题</strong></td><td>{cr.document_title || '-'}</td></tr>
-                <tr><td><strong>文书类型</strong></td><td>{cr.document_type || '-'}</td></tr>
-                <tr><td><strong>案由</strong></td><td>{cr.cause_of_action || '-'}</td></tr>
-                <tr><td><strong>程序阶段</strong></td><td>{cr.procedure_stage || '-'}</td></tr>
-                <tr><td><strong>原告/申请人</strong></td><td>{cr.plaintiff_or_applicant || '-'}</td></tr>
-                <tr><td><strong>被告/被申请人</strong></td><td>{cr.defendant_or_respondent || '-'}</td></tr>
-                <tr><td><strong>裁定结果</strong></td><td>{cr.decision_result || '-'}</td></tr>
+                {EDITABLE_FIELDS.map((field) => {
+                  const isEditing = editingField === field;
+                  const displayValue = isEditing ? edits[field] ?? '' : String((cr as any)[field] ?? '-');
+                  return (
+                    <tr key={field}>
+                      <td style={{ fontWeight: 'bold', width: 110, padding: '4px 8px' }}>{FIELD_LABELS[field]}</td>
+                      <td style={{ padding: '4px 8px' }}>
+                        {isEditing ? (
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <input
+                              autoFocus
+                              value={edits[field] ?? ''}
+                              onChange={(e) => handleFieldChange(field, e.target.value)}
+                              onBlur={commitEdit}
+                              onKeyDown={(e) => { if (e.key === 'Enter') commitEdit(); }}
+                              style={{ width: '100%', padding: '2px 6px' }}
+                            />
+                          </div>
+                        ) : (
+                          <span
+                            onClick={() => startEdit(field, (cr as any)[field])}
+                            style={{
+                              cursor: 'pointer',
+                              borderBottom: '1px dashed #ccc',
+                              color: displayValue === '-' ? '#999' : '#333',
+                              background: edits[field] !== undefined && String((cr as any)[field] ?? '') !== (edits[field] ?? '') ? '#fff3cd' : 'transparent',
+                              padding: '2px 4px',
+                            }}
+                          >
+                            {displayValue}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           ) : (
             <p>暂无提取结果</p>
           )}
 
-          <h3>法律依据</h3>
-          {data.legal_bases.length === 0 ? (
-            <p>未识别到法律依据</p>
-          ) : (
-            data.legal_bases.map((lb) => (
-              <div key={lb.legal_basis_id} style={{ border: '1px solid #ddd', padding: 8, marginBottom: 8 }}>
-                <p><strong>原文引用:</strong> {lb.original_legal_text || '-'}</p>
-                <p><strong>原法律:</strong> {lb.original_law_name || '-'}</p>
-                <p><strong>原条文:</strong> 第{lb.original_article_number || '?'}条 {lb.original_item_number ? `第${lb.original_item_number}项` : ''}</p>
-                <p><strong>法律版本:</strong> {lb.law_version || '-'}</p>
-                <p><strong>规范化:</strong> {lb.normalized_law_category || '-'}</p>
-                <p><strong>现行对应:</strong> 第{lb.current_equivalent_article || '?'}条 {lb.current_equivalent_item ? `第${lb.current_equivalent_item}项` : ''}</p>
-                <p><strong>是否153条体系:</strong> {lb.is_within_153_system ? '是' : '否'}</p>
-                {lb.outside_153_basis_type && <p><strong>体系外类型:</strong> {lb.outside_153_basis_type}</p>}
-              </div>
-            ))
-          )}
-
+          {/* Suspension Reason (read-only) */}
           {data.suspension_reason && (
             <div style={{
               border: data.suspension_reason.confidence_score && data.suspension_reason.confidence_score < 0.5
@@ -168,7 +329,6 @@ export default function DocumentDetail() {
                 )}
               </h3>
               <p><strong>主原因:</strong> {data.suspension_reason.primary_reason || '-'}</p>
-              <p><strong>代码:</strong> {data.suspension_reason.primary_reason_code || '-'}</p>
               {data.suspension_reason.related_case_type && (
                 <p><strong>关联案件类型:</strong> {data.suspension_reason.related_case_type}</p>
               )}
@@ -184,6 +344,7 @@ export default function DocumentDetail() {
             </div>
           )}
 
+          {/* Tags */}
           {data.tags.length > 0 && (
             <div style={{ border: '1px solid #99c', padding: 10, marginTop: 10, background: '#f5f5ff' }}>
               <h3>辅助标签</h3>
@@ -204,7 +365,62 @@ export default function DocumentDetail() {
             </div>
           )}
 
-          <button onClick={handleReExtract} style={{ marginTop: 10 }}>重新提取</button>
+          {/* Legal Bases (read-only) */}
+          <div style={{ marginTop: 10 }}>
+            <h3>法律依据 ({data.legal_bases.length})</h3>
+            {data.legal_bases.map((lb) => (
+              <div key={lb.legal_basis_id} style={{ border: '1px solid #ddd', padding: 8, marginBottom: 4, fontSize: '0.9em' }}>
+                第{lb.original_article_number}条 {lb.original_item_number ? `第${lb.original_item_number}项` : ''}
+                {lb.is_within_153_system ? ' → 153条体系' : ` → ${lb.outside_153_basis_type || lb.normalized_law_category || '其他'}`}
+                {lb.law_version && ` (${lb.law_version})`}
+              </div>
+            ))}
+          </div>
+
+          {/* Correction History */}
+          {data.corrections.length > 0 && (
+            <div style={{ marginTop: 10, border: '1px solid #ddd', padding: 10 }}>
+              <h3>修改记录 ({data.corrections.length})</h3>
+              {data.corrections.map((c) => (
+                <div key={c.correction_id} style={{ fontSize: '0.85em', borderBottom: '1px solid #eee', padding: '4px 0' }}>
+                  <strong>{FIELD_LABELS[c.field_name] || c.field_name}</strong>: "
+                  <span style={{ textDecoration: 'line-through', color: '#c00' }}>{c.old_value || '(空)'}</span>
+                  " → "<span style={{ color: '#4a4' }}>{c.new_value || '(空)'}</span>"
+                  <span style={{ color: '#999', marginLeft: 8 }}>
+                    {c.corrected_at ? new Date(c.corrected_at).toLocaleString() : ''}
+                  </span>
+                  <button
+                    onClick={() => handleUndo(c.correction_id)}
+                    style={{ marginLeft: 8, fontSize: '0.8em', padding: '0 4px', color: '#c00' }}
+                    title="撤回到修改前的值"
+                  >撤回</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Action Buttons */}
+          <div style={{ marginTop: 15, borderTop: '1px solid #ccc', paddingTop: 10 }}>
+            {saveMsg && <p style={{ color: saveMsg.includes('失败') ? 'red' : 'green' }}>{saveMsg}</p>}
+            <button onClick={handleSave} disabled={saving || !hasChanges} style={{ marginRight: 6 }}>
+              {saving ? '保存中...' : '保存修改'}
+            </button>
+            <button onClick={() => handleStatusAction('存疑')} disabled={saving} style={{ marginRight: 6, background: '#fff3cd' }}>
+              标记存疑
+            </button>
+            {cstatus === '排除' ? (
+              <button onClick={() => handleStatusAction('已修改')} disabled={saving} style={{ marginRight: 6 }}>
+                取消排除
+              </button>
+            ) : (
+              <button onClick={() => handleStatusAction('排除')} disabled={saving} style={{ marginRight: 6, background: '#fdd' }}>
+                排除此文
+              </button>
+            )}
+            <button onClick={handleReExtract} disabled={saving} style={{ marginRight: 6 }}>
+              重新提取
+            </button>
+          </div>
         </div>
       </div>
     </div>

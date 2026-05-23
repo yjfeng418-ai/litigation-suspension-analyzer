@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends, UploadFile, File, Form
-from sqlalchemy.orm import Session, joinedload
+from pydantic import BaseModel
+from typing import Optional
+from sqlalchemy.orm import Session
 
 from database import get_db
 from models.batch import Batch
@@ -8,9 +10,16 @@ from models.case_record import CaseRecord
 from models.legal_basis import LegalBasis
 from models.suspension_reason import SuspensionReason
 from models.tag import Tag
+from models.correction_log import CorrectionLog
 from services.import_service import process_import, re_extract_document
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
+
+
+class CorrectionRequest(BaseModel):
+    fields: dict = {}
+    correction_status: str = ""
+    correction_note: str = ""
 
 
 @router.get("/")
@@ -75,7 +84,11 @@ async def upload_files(
 
 
 @router.get("/{batch_id}/documents")
-def list_documents(batch_id: int, db: Session = Depends(get_db)):
+def list_documents(
+    batch_id: int,
+    status: str = "",
+    db: Session = Depends(get_db),
+):
     docs = (
         db.query(Document)
         .filter(Document.batch_id == batch_id)
@@ -85,6 +98,9 @@ def list_documents(batch_id: int, db: Session = Depends(get_db)):
     result = []
     for d in docs:
         case = db.query(CaseRecord).filter(CaseRecord.document_id == d.document_id).first()
+        cstatus = case.correction_status if case else "未校对"
+        if status and status != "全部" and cstatus != status:
+            continue
         result.append({
             "document_id": d.document_id,
             "batch_id": d.batch_id,
@@ -100,8 +116,72 @@ def list_documents(batch_id: int, db: Session = Depends(get_db)):
             "decision_year": case.decision_year if case else None,
             "document_type": case.document_type if case else None,
             "procedure_stage": case.procedure_stage if case else None,
+            "correction_status": cstatus,
         })
     return result
+
+
+@router.put("/documents/{document_id}/correct")
+def correct_document(
+    document_id: int,
+    req: CorrectionRequest,
+    db: Session = Depends(get_db),
+):
+    fields = req.fields
+    correction_status = req.correction_status
+    correction_note = req.correction_note
+    case = db.query(CaseRecord).filter(CaseRecord.document_id == document_id).first()
+    if not case:
+        return {"error": "Case record not found"}
+
+    editable_fields = [
+        "court_name", "court_region", "court_level",
+        "decision_date", "decision_year", "document_type",
+        "cause_of_action", "procedure_stage",
+        "plaintiff_or_applicant", "defendant_or_respondent",
+        "decision_result", "case_number", "document_title",
+    ]
+
+    corrections_made = []
+
+    for field_name, new_value in fields.items():
+        if field_name not in editable_fields:
+            continue
+        old_value = getattr(case, field_name, None)
+        old_str = str(old_value) if old_value is not None else ""
+        new_str = str(new_value) if new_value is not None else ""
+        if old_str == new_str:
+            continue
+
+        if field_name == "decision_date":
+            from datetime import date as date_type
+            if new_value:
+                try:
+                    new_value = date_type.fromisoformat(new_value)
+                except (ValueError, TypeError):
+                    continue
+
+        setattr(case, field_name, new_value if new_value else None)
+
+        log = CorrectionLog(
+            case_id=case.case_id,
+            field_name=field_name,
+            old_value=old_str,
+            new_value=new_str,
+            correction_note=correction_note,
+        )
+        db.add(log)
+        corrections_made.append(field_name)
+
+    if correction_status and correction_status in ("未校对", "已修改", "存疑", "排除"):
+        case.correction_status = correction_status
+
+    db.commit()
+
+    return {
+        "corrected_fields": corrections_made,
+        "correction_status": case.correction_status,
+    }
 
 
 @router.get("/documents/{document_id}")
@@ -114,10 +194,17 @@ def get_document_detail(document_id: int, db: Session = Depends(get_db)):
     legal_bases = []
     suspension_reason = None
     tags = []
+    corrections = []
     if case:
         legal_bases = db.query(LegalBasis).filter(LegalBasis.case_id == case.case_id).all()
         suspension_reason = db.query(SuspensionReason).filter(SuspensionReason.case_id == case.case_id).first()
         tags = db.query(Tag).filter(Tag.case_id == case.case_id).all()
+        corrections = (
+            db.query(CorrectionLog)
+            .filter(CorrectionLog.case_id == case.case_id)
+            .order_by(CorrectionLog.corrected_at.desc())
+            .all()
+        )
 
     return {
         "document": {
@@ -147,6 +234,7 @@ def get_document_detail(document_id: int, db: Session = Depends(get_db)):
             "defendant_or_respondent": case.defendant_or_respondent if case else None,
             "decision_result": case.decision_result if case else None,
             "is_suspension_related": case.is_suspension_related if case else None,
+            "correction_status": case.correction_status if case else "未校对",
         } if case else None,
         "legal_bases": [
             {
@@ -176,12 +264,73 @@ def get_document_detail(document_id: int, db: Session = Depends(get_db)):
             {"tag_name": t.tag_name, "tag_type": t.tag_type, "confidence_score": t.confidence_score}
             for t in tags
         ],
+        "corrections": [
+            {
+                "correction_id": c.correction_id,
+                "field_name": c.field_name,
+                "old_value": c.old_value,
+                "new_value": c.new_value,
+                "corrected_at": c.corrected_at.isoformat() if c.corrected_at else None,
+                "correction_note": c.correction_note,
+            }
+            for c in corrections
+        ],
     }
 
 
 @router.post("/documents/{document_id}/re-extract")
 def re_extract(document_id: int, db: Session = Depends(get_db)):
     return re_extract_document(document_id, db)
+
+
+@router.delete("/corrections/{correction_id}")
+def undo_correction(correction_id: int, db: Session = Depends(get_db)):
+    log = db.query(CorrectionLog).filter(CorrectionLog.correction_id == correction_id).first()
+    if not log:
+        return {"error": "Correction not found"}
+
+    case = db.query(CaseRecord).filter(CaseRecord.case_id == log.case_id).first()
+    if not case:
+        return {"error": "Case not found"}
+
+    old_val = log.old_value if log.old_value and log.old_value != "None" else None
+    if log.field_name == "decision_date" and old_val:
+        from datetime import date as date_type
+        try:
+            old_val = date_type.fromisoformat(old_val)
+        except (ValueError, TypeError):
+            pass
+    elif log.field_name == "decision_year" and old_val:
+        try:
+            old_val = int(old_val)
+        except (ValueError, TypeError):
+            pass
+
+    setattr(case, log.field_name, old_val)
+    db.delete(log)
+    db.commit()
+
+    return {"undone": True, "field_name": log.field_name, "restored_value": str(old_val) if old_val else None}
+
+
+@router.put("/{batch_id}/mark-all")
+def mark_all_documents(
+    batch_id: int,
+    status: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    if status not in ("未校对", "已修改", "存疑", "排除"):
+        return {"error": f"Invalid status: {status}"}
+
+    docs = db.query(Document).filter(Document.batch_id == batch_id).all()
+    count = 0
+    for doc in docs:
+        case = db.query(CaseRecord).filter(CaseRecord.document_id == doc.document_id).first()
+        if case and case.correction_status != status:
+            case.correction_status = status
+            count += 1
+    db.commit()
+    return {"updated": count, "status": status}
 
 
 @router.put("/{batch_id}")

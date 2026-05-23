@@ -63,6 +63,102 @@ Describe the next task or stage.
 
 ---
 
+## 2026-05-23 - Phase 5: Manual Correction Module
+
+### Goal
+
+Build the manual correction UI: left-right split (original text | editable fields), inline click-to-edit, status management (未校对/已修改/存疑/排除), automatic correction log recording, and status-based document filtering.
+
+### Completed
+
+- Added `correction_status` column to `CaseRecord` model (default: "未校对")
+- Created `PUT /api/documents/{id}/correct` endpoint with Pydantic `CorrectionRequest` model
+  - Accepts `fields` dict for editing any of 14 editable fields
+  - Accepts `correction_status` for status changes
+  - Diffs old vs new values, only saves changed fields
+  - Creates `CorrectionLog` entries for each changed field
+- Updated `GET /api/batches/{id}/documents` with `?status=` query filter
+- Updated `GET /api/documents/{id}` to return `correction_status`, `corrections` history
+- Rewrote `DocumentDetail.tsx`:
+  - Click-to-edit inline: clicking any field value opens an input, Enter/blur commits
+  - Dirty field highlighting (yellow background on changed fields)
+  - Save button (only enabled when changes exist)
+  - Status action buttons: 保存修改, 标记存疑, 排除此文/取消排除, 重新提取
+  - Status badge at page top (color-coded: gray/green/orange/red)
+  - Correction history section showing old→new diffs with timestamps
+  - Suspension reason + tags + legal basis display preserved from Phase 4
+- Updated `BatchDetail.tsx`:
+  - Added 校对统计 section (counts per status)
+  - Added status filter dropdown (全部/未校对/已修改/存疑/排除)
+  - Added 校对状态 column with color-coded labels
+  - Auto-refresh every 3 seconds (including when filter changes)
+
+### Files Modified
+
+- `backend/models/case_record.py` — added `correction_status` column
+- `backend/routers/batches.py` — added CorrectionRequest model, PUT correct endpoint, status filter, correction_status in responses
+- `frontend/src/pages/DocumentDetail.tsx` — complete rewrite: inline editable fields, status management, correction history
+- `frontend/src/pages/BatchDetail.tsx` — added correction stats, filter dropdown, correction status column
+
+### Important Decisions
+
+- Editing uses inline click-to-edit (not modal/form) for faster correction workflow
+- Only changed fields are saved (diff-based); empty changes return 200 with empty corrected_fields
+- Status changes happen immediately without requiring field edits
+- CorrectionLog records every field change individually (one log per field per save)
+- CorrectionLog captures old_value/new_value as strings for simplicity
+- Filtered documents reload when status filter changes (auto-refresh continues)
+
+### Tests / Checks
+
+- TypeScript compilation: passed
+- Frontend production build: passed
+- Backend API (Python urllib): correction saved correctly, status changed, log recorded
+- Field diff: only changed fields stored in CorrectionLog ✓
+- Status flow: 未校对 → 存疑 → 排除 ✓
+- Correction log: old_value → new_value recorded with timestamp ✓
+
+### Known Issues
+
+- curl with Chinese characters in JSON body on Windows bash has encoding issues (API works fine from browser/Python)
+
+---
+
+## 2026-05-23 - Bugfix: Phase 5 Known Issues
+
+### Goal
+
+Fix 3 known issues: re-extract overwriting manual corrections, no undo for individual changes, no batch status operation.
+
+### Completed
+
+- **Re-extract preserves manual corrections**: Modified `re_extract_document()` to query CorrectionLog for manually-corrected field names, skip those fields during re-extraction. Returns `_skipped_manual_corrections` list. Frontend shows confirmation dialog listing how many manual corrections will be protected.
+- **Undo single correction**: Added `DELETE /api/batches/corrections/{correction_id}` endpoint that restores the field to its `old_value` and deletes the correction log. Frontend adds "撤回" button next to each correction history entry with confirmation dialog.
+- **Batch mark all**: Added `PUT /api/batches/{batch_id}/mark-all` endpoint accepting `status` form parameter. Frontend adds "批量标记已修改" button on batch detail page.
+
+### Files Modified
+
+- `backend/services/import_service.py` — re_extract_document now preserves manually corrected fields
+- `backend/routers/batches.py` — added DELETE /corrections/{id} + PUT /{batch_id}/mark-all
+- `frontend/src/pages/DocumentDetail.tsx` — undo button, re-extract confirmation with manual protection info
+- `frontend/src/pages/BatchDetail.tsx` — batch mark-all button
+
+### Tests / Checks
+
+- Undo: DELETE /corrections/1 → restored court_name to original value, corrections count 1→0 ✓
+- Re-extract with manual protection: corrected court_name → re-extract → skipped=['court_name'], value preserved ✓
+- Frontend TypeScript + build: passed
+
+### Known Issues
+
+- curl with Chinese characters in JSON body on Windows bash has encoding issues (API works fine from browser/Python)
+
+### Next Recommended Step
+
+Phase 6: Statistics Dashboard — build the total data dashboard and batch dashboard with preset charts (year bar chart, reason pie chart with drill-down, region distribution, region × reason cross table, ruling result, applicant, procedure stage) and custom statistics module.
+
+---
+
 ## 2026-05-23 - Bugfix: Phase 4 Known Issues
 
 ### Goal
