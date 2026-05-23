@@ -4,6 +4,7 @@ import BatchList from './pages/BatchList';
 import BatchDetail from './pages/BatchDetail';
 import Import from './pages/Import';
 import DocumentDetail from './pages/DocumentDetail';
+import Dashboard from './pages/Dashboard';
 
 export default function App() {
   return (
@@ -14,6 +15,8 @@ export default function App() {
         <Route path="/batches/:id" element={<BatchDetail />} />
         <Route path="/import" element={<Import />} />
         <Route path="/documents/:id" element={<DocumentDetail />} />
+        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/dashboard/:batchId" element={<Dashboard />} />
       </Routes>
     </BrowserRouter>
   );

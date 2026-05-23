@@ -124,6 +124,78 @@ Build the manual correction UI: left-right split (original text | editable field
 
 ---
 
+## 2026-05-23 - Phase 6: Statistics Dashboard
+
+### Goal
+
+Build the statistics dashboard with global filters, 10 preset charts, and a custom cross-tabulation module, backed by computed statistics API endpoints.
+
+### Completed
+
+- Installed `echarts` (removed `echarts-for-react` due to missing `tslib` dependency; used native `echarts.init()` with a custom `useChart` hook instead)
+- Created `backend/routers/statistics.py` with 4 endpoints:
+  - `GET /api/statistics/overview` — all preset stats with 12 filter dimensions
+  - `GET /api/statistics/batch/{id}` — single-batch stats
+  - `POST /api/statistics/custom` — custom cross-tabulation (field1 × field2)
+  - `GET /api/statistics/filter-values` — available filter values (regions, levels, doc types, stages, tags, batches)
+- Computed statistics include:
+  - Year distribution (bar)
+  - Primary reason distribution (pie, with codes)
+  - Related case type breakdown (drill-down from reason "related_case")
+  - Other reason breakdown (drill-down from reason "other_153")
+  - Region distribution (bar, sorted desc)
+  - Region × Reason cross table (stacked bar)
+  - Document type distribution (pie)
+  - Procedure stage distribution (pie)
+  - Tag distribution (pie)
+- Created `Dashboard.tsx` with:
+  - Global filter bar (batch, region, level, doc type, stage, correction status)
+  - 9 preset charts in 2-column grid layout (auto-hides empty drill-downs)
+  - Custom stats section (field1 × field2 selector + stacked bar/single bar result)
+  - Custom `useChart` hook for echarts lifecycle (init, setOption, resize, dispose)
+- Registered `/api/statistics` router in `main.py`
+- Added `/dashboard` route and `/dashboard/:batchId` route in `App.tsx`
+- Added "统计看板" link in `Home.tsx`
+
+### Files Created
+
+- `backend/routers/statistics.py`
+- `frontend/src/pages/Dashboard.tsx`
+
+### Files Modified
+
+- `backend/main.py` — registered statistics router
+- `frontend/src/App.tsx` — added /dashboard and /dashboard/:batchId routes
+- `frontend/src/pages/Home.tsx` — added dashboard link
+
+### Important Decisions
+
+- Used native `echarts` instead of `echarts-for-react` to avoid `tslib` dependency issue with Vite/Rolldown
+- Statistics computed server-side via SQL GROUP BY queries (fast for up to 5000 documents)
+- Global filters applied uniformly across all stats via shared `_apply_filters()` helper
+- Excluded documents (correction_status="排除") excluded from stats by default; user can switch to include
+- Drill-down charts (related case types, other reasons) auto-hidden when no data
+
+### Tests / Checks
+
+- Backend statistics API: total=4, year={2023:2, 2024:2}, reasons={incapacity:1, outside_153:1, related_case:2}, regions={Beijing:2, Jiangsu:1, Guangdong:1} ✓
+- Custom cross stats: court_region × primary_reason_code returns correct matrix ✓
+- Filter values API: returns distinct regions, levels, doc types, stages, tags, batches ✓
+- Frontend TypeScript + build: passed (ECharts bundle ~1.4MB, code-split deferred)
+- All 4 stats endpoints return valid JSON with expected structure
+
+### Known Issues / Future Improvements
+
+- **ECharts bundle ~1.4MB**: Deferred. Recorded as performance optimization item, not blocking MVP.
+- **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
+- **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
+
+### Next Recommended Step
+
+Phase 7: Export — implement multi-format export (Excel field data, Excel stats, CSV, PNG charts, Word/PDF report).
+
+---
+
 ## 2026-05-23 - Bugfix: Phase 5 Known Issues
 
 ### Goal

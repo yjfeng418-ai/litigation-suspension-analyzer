@@ -81,6 +81,9 @@ def extract_all_fields(text: str, file_name: str = "") -> dict[str, Any]:
     result["defendant_or_respondent"] = defendants
     score("medium" if plaintiffs or defendants else "low")
 
+    result["application_subject"] = _extract_application_subject(text)
+    score("medium" if result["application_subject"] and result["application_subject"] != "其他/不明" else "low")
+
     result["legal_basis"] = _extract_legal_basis(text)
     score("high" if result["legal_basis"] else "low")
 
@@ -326,6 +329,57 @@ def _extract_parties(text: str) -> tuple[str | None, str | None]:
         defendant = _clean_party_name(m.group(1))
 
     return plaintiff, defendant
+
+
+def _extract_application_subject(text: str) -> str:
+    """Identify who applied for suspension."""
+    text_1000 = text[:1500]
+
+    checks = [
+        ("双方共同申请", [
+            r"双方.*?申请",
+            r"共同.*?申请",
+            r"协商一致.*?中止",
+            r"达成.*?中止.*?协议",
+            r"双方当事人.*?申请",
+        ]),
+        ("法院依职权", [
+            r"本院认为.*?应.*?中止",
+            r"法院依职权",
+            r"依职权.*?中止",
+            r"本院.*?依职权",
+            r"本院裁定中止",
+        ]),
+        ("原告/申请人", [
+            r"原告.*?申请.*?中止",
+            r"申请人.*?申请.*?中止",
+            r"上诉人.*?申请.*?中止",
+            r"原告.*?请求.*?中止",
+            r"原告.*?认为.*?应.*?中止",
+        ]),
+        ("被告/被申请人", [
+            r"被告.*?申请.*?中止",
+            r"被申请人.*?申请.*?中止",
+            r"被上诉人.*?申请.*?中止",
+            r"被告.*?请求.*?中止",
+        ]),
+        ("第三人", [
+            r"第三人.*?申请.*?中止",
+            r"第三人.*?请求.*?中止",
+        ]),
+    ]
+
+    for label, patterns in checks:
+        for pat in patterns:
+            if re.search(pat, text_1000):
+                return label
+
+    if re.search(r"原告|申请人|上诉人", text_1000):
+        return "原告/申请人"
+    if re.search(r"被告|被申请人", text_1000):
+        return "被告/被申请人"
+
+    return "其他/不明"
 
 
 def _extract_legal_basis(text: str) -> list[dict]:

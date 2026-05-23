@@ -1,0 +1,254 @@
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+
+from database import get_db
+from models.case_record import CaseRecord
+from models.document import Document
+from models.batch import Batch
+from models.suspension_reason import SuspensionReason
+from models.tag import Tag
+
+router = APIRouter(prefix="/api/statistics", tags=["statistics"])
+
+
+def _apply_filters(query, db: Session, filters: dict):
+    if filters.get("batch_ids"):
+        ids = [int(x) for x in filters["batch_ids"].split(",") if x.strip()]
+        if ids:
+            query = query.join(Document, CaseRecord.document_id == Document.document_id)
+            query = query.filter(Document.batch_id.in_(ids))
+
+    if filters.get("year_from"):
+        query = query.filter(CaseRecord.decision_year >= int(filters["year_from"]))
+    if filters.get("year_to"):
+        query = query.filter(CaseRecord.decision_year <= int(filters["year_to"]))
+    if filters.get("region"):
+        query = query.filter(CaseRecord.court_region == filters["region"])
+    if filters.get("court_level"):
+        query = query.filter(CaseRecord.court_level == filters["court_level"])
+    if filters.get("document_type"):
+        query = query.filter(CaseRecord.document_type == filters["document_type"])
+    if filters.get("procedure_stage"):
+        query = query.filter(CaseRecord.procedure_stage == filters["procedure_stage"])
+    if filters.get("decision_result"):
+        query = query.filter(CaseRecord.decision_result == filters["decision_result"])
+    if filters.get("correction_status"):
+        if filters["correction_status"] == "exclude_excluded":
+            query = query.filter(CaseRecord.correction_status != "排除")
+        else:
+            query = query.filter(CaseRecord.correction_status == filters["correction_status"])
+
+    if filters.get("primary_reason_code"):
+        query = query.join(SuspensionReason, CaseRecord.case_id == SuspensionReason.case_id)
+        query = query.filter(SuspensionReason.primary_reason_code == filters["primary_reason_code"])
+
+    if filters.get("tag"):
+        query = query.join(Tag, CaseRecord.case_id == Tag.case_id)
+        query = query.filter(Tag.tag_name == filters["tag"])
+        query = query.distinct()
+
+    return query
+
+
+def _count_by_field(query, field, null_label="不明"):
+    rows = query.with_entities(field, func.count()).group_by(field).all()
+    result = []
+    for val, cnt in rows:
+        result.append({"name": val or null_label, "value": cnt})
+    return result
+
+
+@router.get("/overview")
+def overview(
+    batch_ids: str = "",
+    year_from: str = "",
+    year_to: str = "",
+    region: str = "",
+    court_level: str = "",
+    document_type: str = "",
+    procedure_stage: str = "",
+    decision_result: str = "",
+    primary_reason_code: str = "",
+    tag: str = "",
+    correction_status: str = "exclude_excluded",
+    db: Session = Depends(get_db),
+):
+    filters = {k: v for k, v in locals().items() if v and k not in ("db", "batch_ids")}
+    if batch_ids:
+        filters["batch_ids"] = batch_ids
+
+    base = db.query(CaseRecord)
+    base = _apply_filters(base, db, filters)
+
+    # Year stats
+    year_rows = base.with_entities(CaseRecord.decision_year, func.count()).group_by(CaseRecord.decision_year).order_by(CaseRecord.decision_year).all()
+    year_stats = [{"name": str(r[0]) if r[0] else "年份不明", "value": r[1]} for r in year_rows]
+
+    # Primary reason stats
+    reason_base = base.join(SuspensionReason, CaseRecord.case_id == SuspensionReason.case_id)
+    reason_rows = reason_base.with_entities(
+        SuspensionReason.primary_reason_code, SuspensionReason.primary_reason, func.count()
+    ).group_by(SuspensionReason.primary_reason_code, SuspensionReason.primary_reason).all()
+    reason_stats = [
+        {"code": r[0] or "unknown", "name": r[1] or "未分类", "value": r[2]}
+        for r in reason_rows
+    ]
+
+    # Related case type (drill-down from reason code "related_case")
+    related_base = base.join(SuspensionReason, CaseRecord.case_id == SuspensionReason.case_id).filter(
+        SuspensionReason.primary_reason_code == "related_case"
+    )
+    related_rows = related_base.with_entities(
+        SuspensionReason.related_case_type, func.count()
+    ).group_by(SuspensionReason.related_case_type).all()
+    related_stats = [{"name": r[0] or "类型不明", "value": r[1]} for r in related_rows]
+
+    # Other reason secondary (drill-down from "other_153")
+    other_base = base.join(SuspensionReason, CaseRecord.case_id == SuspensionReason.case_id).filter(
+        SuspensionReason.primary_reason_code == "other_153"
+    )
+    other_rows = other_base.with_entities(
+        SuspensionReason.secondary_reason, func.count()
+    ).group_by(SuspensionReason.secondary_reason).all()
+    other_stats = [{"name": r[0] or "未分类", "value": r[1]} for r in other_rows]
+
+    # Region stats
+    region_rows = base.with_entities(CaseRecord.court_region, func.count()).group_by(CaseRecord.court_region).order_by(func.count().desc()).all()
+    region_stats = [{"name": r[0] or "地区不明", "value": r[1]} for r in region_rows]
+
+    # Region × Reason cross table
+    cross_base = base.join(SuspensionReason, CaseRecord.case_id == SuspensionReason.case_id)
+    cross_rows = cross_base.with_entities(
+        CaseRecord.court_region,
+        SuspensionReason.primary_reason,
+        func.count()
+    ).group_by(CaseRecord.court_region, SuspensionReason.primary_reason).order_by(CaseRecord.court_region).all()
+
+    cross_data = {}
+    regions_set = set()
+    reasons_set = set()
+    for region, reason, cnt in cross_rows:
+        rname = region or "地区不明"
+        pname = reason or "未分类"
+        regions_set.add(rname)
+        reasons_set.add(pname)
+        cross_data[(rname, pname)] = cnt
+
+    regions_list = sorted(regions_set)
+    reasons_list = sorted(reasons_set)
+    cross_stats = {
+        "regions": regions_list,
+        "reasons": reasons_list,
+        "data": [[cross_data.get((r, p), 0) for p in reasons_list] for r in regions_list],
+    }
+
+    # Document type stats
+    doc_type_stats = _count_by_field(base, CaseRecord.document_type, "其他/无法识别")
+
+    # Procedure stage stats
+    stage_stats = _count_by_field(base, CaseRecord.procedure_stage, "其他/不明")
+
+    # Applicant stats
+    applicant_rows = base.with_entities(CaseRecord.application_subject, func.count()).group_by(CaseRecord.application_subject).all()
+    applicant_stats = [{"name": r[0] or "其他/不明", "value": r[1]} for r in applicant_rows]
+
+    # Tag stats
+    tag_base = base.join(Tag, CaseRecord.case_id == Tag.case_id)
+    tag_rows = tag_base.with_entities(Tag.tag_name, func.count()).group_by(Tag.tag_name).order_by(func.count().desc()).all()
+    tag_stats = [{"name": r[0] or "未知", "value": r[1]} for r in tag_rows]
+
+    total = base.count()
+
+    return {
+        "total": total,
+        "year_stats": year_stats,
+        "reason_stats": reason_stats,
+        "related_case_stats": related_stats,
+        "other_reason_stats": other_stats,
+        "region_stats": region_stats,
+        "region_reason_cross": cross_stats,
+        "document_type_stats": doc_type_stats,
+        "procedure_stage_stats": stage_stats,
+        "applicant_stats": applicant_stats,
+        "tag_stats": tag_stats,
+    }
+
+
+@router.get("/batch/{batch_id}")
+def batch_overview(batch_id: int, db: Session = Depends(get_db)):
+    return overview(batch_ids=str(batch_id), db=db)
+
+
+@router.post("/custom")
+def custom_stats(body: dict, db: Session = Depends(get_db)):
+    field1 = body.get("field1", "")
+    field2 = body.get("field2", "")
+    filters = body.get("filters", {})
+
+    base = db.query(CaseRecord)
+    base = _apply_filters(base, db, filters)
+
+    field_map = {
+        "court_region": CaseRecord.court_region,
+        "court_level": CaseRecord.court_level,
+        "document_type": CaseRecord.document_type,
+        "decision_year": CaseRecord.decision_year,
+        "procedure_stage": CaseRecord.procedure_stage,
+        "decision_result": CaseRecord.decision_result,
+        "application_subject": CaseRecord.application_subject,
+    }
+
+    reason_map = {
+        "primary_reason_code": SuspensionReason.primary_reason_code,
+        "primary_reason": SuspensionReason.primary_reason,
+        "related_case_type": SuspensionReason.related_case_type,
+        "secondary_reason": SuspensionReason.secondary_reason,
+    }
+
+    col1 = field_map.get(field1) or reason_map.get(field1)
+    col2 = field_map.get(field2) or reason_map.get(field2) if field2 else None
+
+    if not col1:
+        return {"error": f"Unknown field: {field1}"}
+
+    need_join = field1 in reason_map or field2 in reason_map
+    if need_join:
+        base = base.join(SuspensionReason, CaseRecord.case_id == SuspensionReason.case_id)
+
+    if col2:
+        rows = base.with_entities(col1, col2, func.count()).group_by(col1, col2).all()
+        labels1 = sorted(set(str(r[0] or "不明") for r in rows))
+        labels2 = sorted(set(str(r[1] or "不明") for r in rows))
+        data = {}
+        for v1, v2, cnt in rows:
+            data[(str(v1 or "不明"), str(v2 or "不明"))] = cnt
+        matrix = [[data.get((l1, l2), 0) for l2 in labels2] for l1 in labels1]
+        return {"field1": labels1, "field2": labels2, "data": matrix, "type": "cross"}
+    else:
+        rows = base.with_entities(col1, func.count()).group_by(col1).all()
+        return {"labels": [str(r[0] or "不明") for r in rows], "values": [r[1] for r in rows], "type": "single"}
+
+
+@router.get("/filter-values")
+def filter_values(db: Session = Depends(get_db)):
+    regions = [r[0] for r in db.query(CaseRecord.court_region).filter(CaseRecord.court_region.isnot(None)).distinct().all()]
+    levels = [r[0] for r in db.query(CaseRecord.court_level).filter(CaseRecord.court_level.isnot(None)).distinct().all()]
+    doc_types = [r[0] for r in db.query(CaseRecord.document_type).filter(CaseRecord.document_type.isnot(None)).distinct().all()]
+    stages = [r[0] for r in db.query(CaseRecord.procedure_stage).filter(CaseRecord.procedure_stage.isnot(None)).distinct().all()]
+    tags = [r[0] for r in db.query(Tag.tag_name).filter(Tag.tag_name.isnot(None)).distinct().all()]
+    reason_codes = [r[0] for r in db.query(SuspensionReason.primary_reason_code).filter(SuspensionReason.primary_reason_code.isnot(None)).distinct().all()]
+
+    batches = []
+    for b in db.query(Batch.batch_id, Batch.batch_name).order_by(Batch.imported_at.desc()).all():
+        batches.append({"batch_id": b[0], "batch_name": b[1]})
+
+    return {
+        "regions": sorted([r for r in regions if r]),
+        "court_levels": sorted([r for r in levels if r]),
+        "document_types": sorted([r for r in doc_types if r]),
+        "procedure_stages": sorted([r for r in stages if r]),
+        "primary_reason_codes": sorted([r for r in reason_codes if r]),
+        "tags": sorted([r for r in tags if r]),
+        "batches": batches,
+    }

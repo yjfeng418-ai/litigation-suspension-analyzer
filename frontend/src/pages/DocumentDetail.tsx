@@ -17,6 +17,7 @@ interface CaseRecord {
   plaintiff_or_applicant: string | null;
   defendant_or_respondent: string | null;
   decision_result: string | null;
+  application_subject: string | null;
   correction_status: string;
 }
 
@@ -89,6 +90,7 @@ const FIELD_LABELS: Record<string, string> = {
   plaintiff_or_applicant: '原告/申请人',
   defendant_or_respondent: '被告/被申请人',
   decision_result: '裁定结果',
+  application_subject: '申请主体',
 };
 
 const EDITABLE_FIELDS = Object.keys(FIELD_LABELS);

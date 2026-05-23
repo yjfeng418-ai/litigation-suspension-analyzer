@@ -112,6 +112,7 @@ def process_import(
                 defendant_or_respondent=fields.get("defendant_or_respondent"),
                 decision_result=fields.get("decision_result"),
                 is_suspension_related=fields.get("is_suspension_related", True),
+                application_subject=fields.get("application_subject"),
             )
             db.add(case_record)
             db.flush()
@@ -193,7 +194,7 @@ def re_extract_document(document_id: int, db: Session) -> dict:
         "case_number", "court_name", "court_region", "court_level",
         "decision_date", "decision_year", "document_title", "document_type",
         "cause_of_action", "procedure_stage", "plaintiff_or_applicant",
-        "defendant_or_respondent", "decision_result",
+        "defendant_or_respondent", "decision_result", "application_subject",
     ]
     skipped = []
 
@@ -219,6 +220,7 @@ def re_extract_document(document_id: int, db: Session) -> dict:
             plaintiff_or_applicant=fields.get("plaintiff_or_applicant"),
             defendant_or_respondent=fields.get("defendant_or_respondent"),
             decision_result=fields.get("decision_result"),
+            application_subject=fields.get("application_subject"),
         )
         db.add(case_record)
         db.flush()

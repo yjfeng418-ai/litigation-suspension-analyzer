@@ -1,0 +1,290 @@
+import { useEffect, useState, useRef, useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import * as echarts from 'echarts';
+import api from '../api/client';
+
+interface StatItem {
+  name: string;
+  value: number;
+  code?: string;
+}
+
+interface CrossData {
+  regions: string[];
+  reasons: string[];
+  data: number[][];
+}
+
+interface StatsData {
+  total: number;
+  year_stats: StatItem[];
+  reason_stats: StatItem[];
+  related_case_stats: StatItem[];
+  other_reason_stats: StatItem[];
+  region_stats: StatItem[];
+  region_reason_cross: CrossData;
+  document_type_stats: StatItem[];
+  procedure_stage_stats: StatItem[];
+  applicant_stats: StatItem[];
+  tag_stats: StatItem[];
+}
+
+interface FilterValues {
+  regions: string[];
+  court_levels: string[];
+  document_types: string[];
+  procedure_stages: string[];
+  primary_reason_codes: string[];
+  tags: string[];
+  batches: { batch_id: number; batch_name: string }[];
+}
+
+function pieOption(data: StatItem[], title: string) {
+  return {
+    title: { text: title, left: 'center', textStyle: { fontSize: 14 } },
+    tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
+    legend: { orient: 'vertical', left: 0, top: 30, textStyle: { fontSize: 11 } },
+    series: [{
+      type: 'pie', radius: ['35%', '65%'], center: ['55%', '55%'],
+      data: data.map(d => ({ name: d.name, value: d.value })),
+      label: { formatter: '{b}\n{d}%', fontSize: 10 },
+    }],
+  };
+}
+
+function barOption(data: StatItem[], title: string) {
+  return {
+    title: { text: title, left: 'center', textStyle: { fontSize: 14 } },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: data.map(d => d.name), axisLabel: { rotate: 45, fontSize: 10 } },
+    yAxis: { type: 'value' },
+    series: [{ type: 'bar', data: data.map(d => d.value) }],
+    grid: { bottom: 60, top: 50 },
+  };
+}
+
+function stackedBarOption(cross: CrossData, title: string) {
+  return {
+    title: { text: title, left: 'center', textStyle: { fontSize: 14 } },
+    tooltip: { trigger: 'axis' },
+    legend: { type: 'scroll', top: 28, textStyle: { fontSize: 10 } },
+    xAxis: { type: 'category', data: cross.regions, axisLabel: { rotate: 45, fontSize: 9 } },
+    yAxis: { type: 'value' },
+    series: cross.reasons.map((reason, i) => ({
+      name: reason,
+      type: 'bar',
+      stack: 'total',
+      data: cross.data.map(row => row[i] || 0),
+    })),
+    grid: { bottom: 60, top: 60, left: 40, right: 10 },
+  };
+}
+
+function useChart(option: any, deps: any[] = []) {
+  const ref = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<echarts.ECharts | null>(null);
+
+  useEffect(() => {
+    if (!ref.current) return;
+    if (!chartRef.current) {
+      chartRef.current = echarts.init(ref.current);
+    }
+    chartRef.current.setOption(option, true);
+  }, deps);
+
+  useEffect(() => {
+    const handleResize = () => chartRef.current?.resize();
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      chartRef.current?.dispose();
+      chartRef.current = null;
+    };
+  }, []);
+
+  return ref;
+}
+
+function ChartBox({ option, height = 320, deps = [] }: { option: any; height?: number; deps?: any[] }) {
+  const ref = useChart(option, deps);
+  return <div ref={ref} style={{ width: '100%', height }} />;
+}
+
+const FIELD_OPTIONS = [
+  { value: 'court_region', label: '法院地区' },
+  { value: 'court_level', label: '法院层级' },
+  { value: 'document_type', label: '文书类型' },
+  { value: 'decision_year', label: '裁定年份' },
+  { value: 'procedure_stage', label: '程序阶段' },
+  { value: 'decision_result', label: '裁定结果' },
+  { value: 'primary_reason_code', label: '主中止原因' },
+  { value: 'related_case_type', label: '关联案件类型' },
+  { value: 'secondary_reason', label: '二级分类' },
+  { value: 'application_subject', label: '申请主体' },
+];
+
+export default function Dashboard() {
+  const [data, setData] = useState<StatsData | null>(null);
+  const [filters, setFilters] = useState<Record<string, string>>({ correction_status: 'exclude_excluded' });
+  const [filterValues, setFilterValues] = useState<FilterValues | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const [customField1, setCustomField1] = useState('court_region');
+  const [customField2, setCustomField2] = useState('');
+  const [customChartOption, setCustomChartOption] = useState<any>(null);
+
+  const fetchData = useCallback(() => {
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([k, v]) => { if (v) params.append(k, v); });
+    api.get(`/statistics/overview?${params.toString()}`).then((res) => {
+      setData(res.data);
+      setLoading(false);
+    });
+  }, [filters]);
+
+  useEffect(() => {
+    api.get('/statistics/filter-values').then((res) => setFilterValues(res.data));
+    fetchData();
+  }, [fetchData]);
+
+  const handleFilterChange = (key: string, value: string) => {
+    setFilters(prev => {
+      const next = { ...prev, [key]: value };
+      if (!value) { const { [key]: _, ...rest } = next; return rest; }
+      return next;
+    });
+  };
+
+  const handleCustomStats = async () => {
+    if (!customField1) return;
+    const res = await api.post('/statistics/custom', {
+      field1: customField1,
+      field2: customField2 || undefined,
+      filters,
+    });
+    const result = res.data;
+    if (result.type === 'cross') {
+      setCustomChartOption({
+        title: { text: `${FIELD_OPTIONS.find(f => f.value === customField1)?.label || ''} × ${FIELD_OPTIONS.find(f => f.value === customField2)?.label || ''}` },
+        tooltip: { trigger: 'axis' },
+        legend: { type: 'scroll', top: 25 },
+        xAxis: { type: 'category', data: result.field1, axisLabel: { rotate: 45, fontSize: 10 } },
+        yAxis: { type: 'value' },
+        series: result.field2.map((label: string, i: number) => ({
+          name: label, type: 'bar', stack: 'total',
+          data: result.data.map((row: number[]) => row[i] || 0),
+        })),
+        grid: { bottom: 60, top: 60 },
+      });
+    } else {
+      setCustomChartOption(barOption(
+        result.labels.map((l: string, i: number) => ({ name: l, value: result.values[i] })),
+        '自定义单字段统计'
+      ));
+    }
+  };
+
+  if (loading || !data) return <p>加载统计数据...</p>;
+
+  return (
+    <div>
+      <h1>统计看板</h1>
+      <p><Link to="/">返回首页</Link> | 文书总数: <strong>{data.total}</strong></p>
+
+      {/* Filter Bar */}
+      <div style={{ border: '1px solid #ccc', padding: 10, marginBottom: 10, background: '#fafafa' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <select value={filters.batch_ids || ''} onChange={e => handleFilterChange('batch_ids', e.target.value)}>
+            <option value="">全部批次</option>
+            {filterValues?.batches.map(b => (
+              <option key={b.batch_id} value={String(b.batch_id)}>{b.batch_name}</option>
+            ))}
+          </select>
+          <select value={filters.region || ''} onChange={e => handleFilterChange('region', e.target.value)}>
+            <option value="">全部地区</option>
+            {filterValues?.regions.map(r => <option key={r} value={r}>{r}</option>)}
+          </select>
+          <select value={filters.court_level || ''} onChange={e => handleFilterChange('court_level', e.target.value)}>
+            <option value="">全部层级</option>
+            {filterValues?.court_levels.map(r => <option key={r} value={r}>{r}</option>)}
+          </select>
+          <select value={filters.document_type || ''} onChange={e => handleFilterChange('document_type', e.target.value)}>
+            <option value="">全部文书类型</option>
+            {filterValues?.document_types.map(r => <option key={r} value={r}>{r}</option>)}
+          </select>
+          <select value={filters.procedure_stage || ''} onChange={e => handleFilterChange('procedure_stage', e.target.value)}>
+            <option value="">全部程序阶段</option>
+            {filterValues?.procedure_stages.map(r => <option key={r} value={r}>{r}</option>)}
+          </select>
+          <select value={filters.correction_status || 'exclude_excluded'} onChange={e => handleFilterChange('correction_status', e.target.value)}>
+            <option value="exclude_excluded">排除已排除文书</option>
+            <option value="">全部（含已排除）</option>
+            <option value="未校对">仅未校对</option>
+            <option value="已修改">仅已修改</option>
+            <option value="存疑">仅存疑</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Preset Charts Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <div style={{ border: '1px solid #eee', padding: 4 }}>
+          <ChartBox option={barOption(data.year_stats, '案件年份分布')} deps={[data]} />
+        </div>
+        <div style={{ border: '1px solid #eee', padding: 4 }}>
+          <ChartBox option={pieOption(data.reason_stats, '中止事由一级分类')} deps={[data]} />
+        </div>
+        {data.related_case_stats.length > 0 && (
+          <div style={{ border: '1px solid #eee', padding: 4 }}>
+            <ChartBox option={pieOption(data.related_case_stats, '▸ 关联案件类型（下钻）')} deps={[data]} />
+          </div>
+        )}
+        {data.other_reason_stats.length > 0 && (
+          <div style={{ border: '1px solid #eee', padding: 4 }}>
+            <ChartBox option={pieOption(data.other_reason_stats, '▸ 其他中止情形（下钻）')} deps={[data]} />
+          </div>
+        )}
+        {data.tag_stats.length > 0 && (
+          <div style={{ border: '1px solid #eee', padding: 4 }}>
+            <ChartBox option={pieOption(data.tag_stats, '辅助标签分布')} deps={[data]} />
+          </div>
+        )}
+        <div style={{ border: '1px solid #eee', padding: 4 }}>
+          <ChartBox option={pieOption(data.document_type_stats, '裁定结果（文书类型）')} deps={[data]} />
+        </div>
+        <div style={{ border: '1px solid #eee', padding: 4 }}>
+          <ChartBox option={pieOption(data.procedure_stage_stats, '程序阶段分布')} deps={[data]} />
+        </div>
+        <div style={{ border: '1px solid #eee', padding: 4 }}>
+          <ChartBox option={pieOption(data.applicant_stats, '中止申请主体')} deps={[data]} />
+        </div>
+        <div style={{ border: '1px solid #eee', padding: 4, gridColumn: '1 / -1' }}>
+          <ChartBox option={barOption(data.region_stats, '地区文书数量')} height={350} deps={[data]} />
+        </div>
+        {data.region_reason_cross.regions.length > 0 && (
+          <div style={{ border: '1px solid #eee', padding: 4, gridColumn: '1 / -1' }}>
+            <ChartBox option={stackedBarOption(data.region_reason_cross, '地区 × 中止原因 交叉统计')} height={450} deps={[data]} />
+          </div>
+        )}
+      </div>
+
+      {/* Custom Stats */}
+      <div style={{ border: '1px solid #ccc', padding: 10, marginTop: 15, background: '#fafafa' }}>
+        <h3>自定义统计</h3>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+          <select value={customField1} onChange={e => setCustomField1(e.target.value)}>
+            {FIELD_OPTIONS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+          </select>
+          <select value={customField2} onChange={e => setCustomField2(e.target.value)}>
+            <option value="">（无交叉字段）</option>
+            {FIELD_OPTIONS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+          </select>
+          <button onClick={handleCustomStats}>生成统计</button>
+        </div>
+        {customChartOption && (
+          <ChartBox option={customChartOption} height={400} deps={[customChartOption]} />
+        )}
+      </div>
+    </div>
+  );
+}

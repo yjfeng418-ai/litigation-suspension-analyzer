@@ -140,6 +140,7 @@ def correct_document(
         "cause_of_action", "procedure_stage",
         "plaintiff_or_applicant", "defendant_or_respondent",
         "decision_result", "case_number", "document_title",
+        "application_subject",
     ]
 
     corrections_made = []
@@ -234,6 +235,7 @@ def get_document_detail(document_id: int, db: Session = Depends(get_db)):
             "defendant_or_respondent": case.defendant_or_respondent if case else None,
             "decision_result": case.decision_result if case else None,
             "is_suspension_related": case.is_suspension_related if case else None,
+            "application_subject": case.application_subject if case else None,
             "correction_status": case.correction_status if case else "未校对",
         } if case else None,
         "legal_bases": [

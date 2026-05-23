@@ -22,4 +22,5 @@ class CaseRecord(Base):
     defendant_or_respondent = Column(String(1000))
     decision_result = Column(String(100))
     is_suspension_related = Column(Boolean, default=True)
+    application_subject = Column(String(50))
     correction_status = Column(String(50), default="未校对")
