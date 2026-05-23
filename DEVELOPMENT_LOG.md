@@ -190,6 +190,69 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Bugfix: Restore Folder Selection Button
+
+### Goal
+
+Restore the "选择文件夹" button that was removed during the `removeChild` bugfix, using a React-safe approach without DOM manipulation.
+
+### Approach
+
+Instead of setting `webkitdirectory` via `useEffect` or `useRef` callback after mount (which caused React reconciliation conflicts), the attribute is declared in JSX using `{...{ webkitdirectory: '' } as any}` spread syntax. React 19 passes unknown props through to the real DOM, so the attribute is set during element creation — before browser internal DOM restructuring can conflict with React.
+
+### Files Modified
+
+- `frontend/src/pages/Import.tsx` — +3 lines: `folderInputRef`, hidden `<input>` with spread, "选择文件夹" button
+
+### Tests / Checks
+
+- Single file import: passed
+- Multi-file import: passed
+- Folder selection import: passed
+- Drag-and-drop import: passed
+- Console: no `removeChild` error
+- Import result display: normal
+- TypeScript + build: 0 errors, 0 warnings
+
+---
+
+## 2026-05-24 - Bugfix: Import Page removeChild Error
+
+### Goal
+
+Fix a `NotFoundError: Failed to execute 'removeChild' on 'Node'` error in the browser console that caused a blank page after clicking "开始导入".
+
+### Root Cause
+
+The folder selection feature used `document.createElement('input')` + `document.body.appendChild(input)` + `document.body.removeChild(input)` in a `useEffect` cleanup. In React 18 StrictMode, this caused double-mount/cleanup cycles, resulting in `removeChild` being called on an already-removed DOM node.
+
+Subsequent attempts using `useEffect` to set `webkitdirectory` attribute on a ref also triggered the same React DOM reconciliation error, likely due to browser-internal DOM restructuring when the non-standard attribute is applied.
+
+### Completed
+
+- Removed folder selection button (folder upload still works via drag-and-drop)
+- Removed all manual DOM operations (`removeChild`, `appendChild`, `document.createElement`, `document.body`)
+- Replaced file list `key={index}` anti-pattern with stable incrementing `key={e.id}`
+- Simplified drag-and-drop folder handling with async `readDir` function
+- Added `result.errors &&` guard before accessing `result.errors.length`
+- Verified import workflow works correctly in system browser
+
+### Files Modified
+
+- `frontend/src/pages/Import.tsx` — complete rewrite: removed DOM operations, fixed keys, simplified state
+
+### Tests / Checks
+
+- TypeScript compilation: passed (0 errors, 0 warnings)
+- Frontend production build: passed
+- Manual import test in system browser: passed, no console errors
+
+### Status
+
+Import functionality tested and working in system browser. The `removeChild` error is tentatively attributed to browser-specific compatibility with the `webkitdirectory` attribute under React 18 StrictMode. Current version is preserved as a stable baseline.
+
+---
+
 ## 2026-05-24 - Phase 7: Multi-format Export
 
 ### Goal

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
 
@@ -11,23 +11,16 @@ interface ImportResult {
   errors: { file: string; error: string }[];
 }
 
+interface FileEntry {
+  id: number;
+  file: File;
+}
+
+let _nextId = 0;
+
 export default function Import() {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    (input as any).webkitdirectory = true;
-    input.multiple = true;
-    input.style.display = 'none';
-    input.addEventListener('change', () => addFiles(input.files));
-    document.body.appendChild(input);
-    folderInputRef.current = input;
-    return () => {
-      document.body.removeChild(input);
-    };
-  }, []);
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState<'create' | 'upload'>('create');
   const [batchName, setBatchName] = useState('');
@@ -36,7 +29,7 @@ export default function Import() {
   const [notes, setNotes] = useState('');
   const [batchId, setBatchId] = useState<number | null>(null);
 
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [selectedEntries, setSelectedEntries] = useState<FileEntry[]>([]);
   const [uploading, setUploading] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState('');
@@ -60,56 +53,65 @@ export default function Import() {
 
   const addFiles = (files: FileList | null) => {
     if (!files) return;
-    setSelectedFiles((prev) => [...prev, ...Array.from(files)]);
+    const entries: FileEntry[] = Array.from(files).map((f) => ({ id: ++_nextId, file: f }));
+    setSelectedEntries((prev) => [...prev, ...entries]);
   };
 
-  const removeFile = (index: number) => {
-    setSelectedFiles((prev) => prev.filter((_, i) => i !== index));
+  const removeFile = (id: number) => {
+    setSelectedEntries((prev) => prev.filter((e) => e.id !== id));
   };
 
-  const handleDrop = (e: React.DragEvent) => {
+  const readDir = (entry: any, acc: File[]): Promise<File[]> => {
+    if (entry.isFile) {
+      return new Promise((resolve) => {
+        entry.file((f: File) => resolve([...acc, f]));
+      });
+    }
+    if (entry.isDirectory) {
+      const reader = entry.createReader();
+      return new Promise((resolve) => {
+        reader.readEntries(async (entries: any[]) => {
+          for (const e of entries) {
+            acc = await readDir(e, acc);
+          }
+          resolve(acc);
+        });
+      });
+    }
+    return Promise.resolve(acc);
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     const items = e.dataTransfer.items;
-    if (items) {
-      const fileList: File[] = [];
+    if (items && items.length > 0) {
+      let files: File[] = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         if (item.kind === 'file') {
           const file = item.getAsFile();
-          if (file) fileList.push(file);
+          if (file) files.push(file);
         } else if (item.webkitGetAsEntry) {
           const entry = item.webkitGetAsEntry();
-          if (entry && entry.isDirectory) {
-            readDirectory(entry, fileList);
-          }
+          if (entry) files = await readDir(entry, files);
         }
       }
-      if (fileList.length > 0) {
-        setSelectedFiles((prev) => [...prev, ...fileList]);
+      if (files.length > 0) {
+        const entries: FileEntry[] = files.map((f) => ({ id: ++_nextId, file: f }));
+        setSelectedEntries((prev) => [...prev, ...entries]);
       }
     } else {
       addFiles(e.dataTransfer.files);
     }
   };
 
-  const readDirectory = (entry: any, fileList: File[]) => {
-    if (entry.isFile) {
-      entry.file((f: File) => fileList.push(f));
-    } else if (entry.isDirectory) {
-      const reader = entry.createReader();
-      reader.readEntries((entries: any[]) => {
-        entries.forEach((e: any) => readDirectory(e, fileList));
-      });
-    }
-  };
-
   const handleUpload = async () => {
-    if (!batchId || selectedFiles.length === 0) return;
+    if (!batchId || selectedEntries.length === 0) return;
     setUploading(true);
     setError('');
     try {
       const form = new FormData();
-      selectedFiles.forEach((f) => form.append('files', f));
+      selectedEntries.forEach((e) => form.append('files', e.file));
       form.append('source_platform', sourcePlatform);
       const res = await api.post(`/batches/${batchId}/upload`, form);
       setResult(res.data);
@@ -133,7 +135,7 @@ export default function Import() {
             <tr><td>不支持格式</td><td>{result.unsupported}</td></tr>
           </tbody>
         </table>
-        {result.errors.length > 0 && (
+        {result.errors && result.errors.length > 0 && (
           <div>
             <h3>错误详情</h3>
             <ul>
@@ -144,7 +146,8 @@ export default function Import() {
           </div>
         )}
         <Link to={`/batches/${batchId}`}>查看批次详情</Link>
-        <button onClick={() => { setResult(null); setStep('create'); setBatchId(null); setSelectedFiles([]); }}>
+        {' | '}
+        <button onClick={() => { setResult(null); setStep('create'); setBatchId(null); setSelectedEntries([]); }}>
           新建导入
         </button>
       </div>
@@ -197,20 +200,21 @@ export default function Import() {
         <p>拖拽文件或文件夹到此处</p>
         <p>或</p>
         <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => addFiles(e.target.files)} />
+        <input ref={folderInputRef} type="file" multiple hidden {...{ webkitdirectory: '' } as any} onChange={(e) => addFiles(e.target.files)} />
         <button onClick={() => fileInputRef.current?.click()}>选择文件</button>
         <button onClick={() => folderInputRef.current?.click()}>选择文件夹</button>
       </div>
 
       <p>支持格式: PDF, Word (.docx/.doc), TXT, Markdown (.md), ZIP 压缩包</p>
 
-      {selectedFiles.length > 0 && (
+      {selectedEntries.length > 0 && (
         <div>
-          <h3>已选文件 ({selectedFiles.length})</h3>
+          <h3>已选文件 ({selectedEntries.length})</h3>
           <ul>
-            {selectedFiles.map((f, i) => (
-              <li key={i}>
-                {f.name} ({f.webkitRelativePath || f.name})
-                <button onClick={() => removeFile(i)}>删除</button>
+            {selectedEntries.map((e) => (
+              <li key={e.id}>
+                {e.file.name}
+                <button onClick={() => removeFile(e.id)}>删除</button>
               </li>
             ))}
           </ul>
