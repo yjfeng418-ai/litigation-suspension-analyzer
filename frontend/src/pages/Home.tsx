@@ -9,6 +9,7 @@ export default function Home() {
           <li><Link to="/batches">导入批次管理</Link></li>
           <li><Link to="/import">新建导入</Link></li>
           <li><Link to="/dashboard">统计看板</Link></li>
+          <li><Link to="/export">数据导出</Link></li>
         </ul>
       </nav>
     </div>

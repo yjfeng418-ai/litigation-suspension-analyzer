@@ -190,9 +190,83 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Phase 7: Multi-format Export
+
+### Goal
+
+Implement multi-format data export: Excel field data, Excel statistics, CSV, Word report, PDF report, and chart PNG export.
+
+### Completed
+
+- Installed `openpyxl` (Excel) and `reportlab` (PDF) dependencies
+- Created `backend/routers/export.py` with 5 endpoints:
+  - `GET /api/export/excel/field-data` — per-document rows with 23 fields, .xlsx
+  - `GET /api/export/excel/stats` — 9 preset stat tables with counts and percentages, .xlsx
+  - `GET /api/export/csv` — field data in CSV format (UTF-8 BOM)
+  - `GET /api/export/word-report` — 9-section analysis report with tables, .docx
+  - `GET /api/export/pdf-report` — same content as Word report, .pdf via reportlab
+- Created `frontend/src/pages/Export.tsx` with batch selector, correction status filter, and one-click download buttons for each format
+- Added PNG export button to each chart in Dashboard.tsx via ECharts `getDataURL()` API
+- Registered `/api/export` router in main.py
+- Added `/export` route and navigation links
+
+### Files Created
+
+- `backend/routers/export.py`
+- `frontend/src/pages/Export.tsx`
+
+### Files Modified
+
+- `backend/main.py` — registered export router
+- `frontend/src/App.tsx` — added /export route
+- `frontend/src/pages/Home.tsx` — added export link
+- `frontend/src/pages/Dashboard.tsx` — added PNG export button per chart
+
+### Tests / Checks
+
+- All 5 export endpoints: 200 OK ✓
+- CSV: 1252B, text/csv ✓
+- Excel field-data: 5931B, xlsx MIME ✓
+- Excel stats: 5771B, xlsx MIME ✓
+- Word report: 37650B, docx MIME ✓
+- PDF report: 3195B, pdf MIME ✓
+- Frontend TypeScript + build: passed
+
+## 2026-05-24 - Polish: Export UX
+
+### Goal
+
+Improve export page user experience: loading state, success/error feedback, button state management.
+
+### Completed
+
+- Replaced `alert()` error with inline status message banner
+- Added green success message showing exported filename after download
+- Success message auto-dismisses after 4 seconds; both can be manually closed
+- All download buttons disabled while a download is in progress (already existed, retained)
+- Button shows "下载中..." for active download item
+
+### Files Modified
+
+- `frontend/src/pages/Export.tsx` — +statusMsg state, +inline banner, -alert()
+
+### Tests / Checks
+
+- Frontend TypeScript + build: passed
+
+### Known Issues
+
+- PDF report uses basic table layout (no charts embedded) — sufficient for MVP
+- Chart PNG export is per-chart only, no batch export
+- CSV includes BOM for Excel compatibility on Windows
+
 ### Next Recommended Step
 
-Phase 7: Export — implement multi-format export (Excel field data, Excel stats, CSV, PNG charts, Word/PDF report).
+Phase 8: Packaging & Sharing — local run instructions, Docker packaging, data backup/restore, sample dataset, user guide.
+
+---
+
+## 2026-05-24 - Phase 6 + applicant subject (continued from above)
 
 ---
 

@@ -102,12 +102,31 @@ function useChart(option: any, deps: any[] = []) {
     };
   }, []);
 
-  return ref;
+  return { ref, chartRef };
 }
 
-function ChartBox({ option, height = 320, deps = [] }: { option: any; height?: number; deps?: any[] }) {
-  const ref = useChart(option, deps);
-  return <div ref={ref} style={{ width: '100%', height }} />;
+function ChartBox({ option, height = 320, deps = [], title = '' }: { option: any; height?: number; deps?: any[]; title?: string }) {
+  const { ref, chartRef } = useChart(option, deps);
+
+  const handleExportPNG = () => {
+    if (!chartRef.current) return;
+    const url = chartRef.current.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#fff' });
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${title || 'chart'}_${new Date().toISOString().slice(0, 10)}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  return (
+    <div>
+      <div ref={ref} style={{ width: '100%', height }} />
+      <button onClick={handleExportPNG} style={{ fontSize: '0.8em', marginTop: 2, padding: '1px 6px' }}>
+        导出 PNG
+      </button>
+    </div>
+  );
 }
 
 const FIELD_OPTIONS = [
