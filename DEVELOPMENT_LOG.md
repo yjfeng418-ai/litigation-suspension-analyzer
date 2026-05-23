@@ -232,6 +232,69 @@ Implement multi-format data export: Excel field data, Excel statistics, CSV, Wor
 - PDF report: 3195B, pdf MIME ✓
 - Frontend TypeScript + build: passed
 
+## 2026-05-24 - Phase 8: Packaging & Sharing
+
+### Goal
+
+Make the project portable and shareable: documentation, Docker containers, backup scripts, and sample data for new users.
+
+### Completed
+
+- Rewrote `README.md` with quick start (local + Docker), project structure, and tech stack
+- Created `Dockerfile.backend` (Python 3.12-slim + FastAPI, port 8000)
+- Created `Dockerfile.frontend` (Node builder → Nginx, port 80→5173, API proxy to backend)
+- Created `nginx.conf` with SPA fallback and `/api/` reverse proxy
+- Created `docker-compose.yml` orchestrating backend + frontend with volume persistence
+- Created `.dockerignore` excluding node_modules, __pycache__, DB, uploads, dist
+- Created `backend/backup.sh` — timestamped DB copy to `backups/`
+- Created `sample-data/` with 5 realistic Chinese legal documents:
+  - case_001: 关联刑事诉讼，裁定中止 (北京一中院)
+  - case_002: 丧失诉讼行为能力，裁定中止 (深圳中院)
+  - case_003: 驳回中止申请 (上海浦东法院) ← conflict test case
+  - case_004: 破产重整+庭外和解，裁定中止 (杭州中院)
+  - case_005: 丧失诉讼行为能力，裁定中止 (南京中院)
+- Created `docs/USER_GUIDE.md` covering imports, batch management, correction, statistics, export, backup
+
+### Files Created
+
+- `README.md` (rewritten)
+- `Dockerfile.backend`
+- `Dockerfile.frontend`
+- `nginx.conf`
+- `docker-compose.yml`
+- `.dockerignore`
+- `backend/backup.sh`
+- `sample-data/case_001.txt` ~ `case_005.txt`
+- `docs/USER_GUIDE.md`
+
+### Files Modified
+
+- `DEVELOPMENT_LOG.md`
+
+### Important Decisions
+
+- Docker uses `python:3.12-slim` for smaller image; frontend built via multi-stage (Node builder → Nginx)
+- DB volume mounted at `/app` to persist SQLite across container restarts
+- Nginx serves frontend static files and proxies `/api/` to backend container
+- Sample data covers all major scenarios: 153§2, 153§5, 153§6, outside-153 (bankruptcy), and a rejection case
+- User guide written in Chinese for target audience (Chinese law researchers)
+
+### Tests / Checks
+
+- All files created successfully
+- No code changes (no build required)
+
+### Known Issues
+
+- Docker images not tested (requires Docker Desktop on Windows)
+- backup.sh is Linux/macOS only (Windows PowerShell alternative in README)
+
+### Project Status: MVP COMPLETE
+
+All 8 phases completed. Project is ready for local use and Docker deployment.
+
+---
+
 ## 2026-05-24 - Polish: Export UX
 
 ### Goal

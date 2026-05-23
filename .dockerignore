@@ -1,0 +1,14 @@
+node_modules
+__pycache__
+*.pyc
+.git
+*.db
+backend/data/*
+!backend/data/.gitkeep
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/backups/*
+!backend/backups/.gitkeep
+frontend/dist
+.env
+*.log
