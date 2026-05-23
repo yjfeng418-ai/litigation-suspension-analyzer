@@ -1,0 +1,483 @@
+# Development Log
+
+This file records the development history of the project.
+
+Each entry should explain what was changed, why it was changed, what files were affected, what checks were performed, and what should be done next.
+
+---
+
+## Log Entry Template
+
+### Date
+
+YYYY-MM-DD
+
+### Stage / Task
+
+Name of the current stage or task.
+
+### Goal
+
+Describe the goal of this development step.
+
+### Completed
+
+- Completed item 1
+- Completed item 2
+- Completed item 3
+
+### Files Created
+
+- `path/to/new-file-1`
+- `path/to/new-file-2`
+
+### Files Modified
+
+- `path/to/modified-file-1`
+- `path/to/modified-file-2`
+
+### Important Decisions
+
+- Decision 1 and reason
+- Decision 2 and reason
+
+### Assumptions
+
+- Assumption 1
+- Assumption 2
+
+### Tests / Checks
+
+- Check 1: passed / failed
+- Check 2: passed / failed
+- Check 3: passed / failed
+
+### Known Issues
+
+- Issue 1
+- Issue 2
+
+### Next Recommended Step
+
+Describe the next task or stage.
+
+---
+
+## 2026-05-23 - Bugfix: Phase 4 Known Issues
+
+### Goal
+
+Fix 3 known issues from Phase 4: deduplicate `outside_153_type`, add tag confidence scoring, implement flexible cross-validation between document type and suspension reason.
+
+### Completed
+
+- **Fix 2: Deduplicate `outside_153_type`** — Removed column from `SuspensionReason` model. The field belongs to `LegalBasis` (legal attribute). Classification result uses `primary_reason_code="outside_153"` to signal category; specific type queried from LegalBasis. Also changed classifier to emit outside_153_type as a tag instead of a separate result field.
+- **Fix 3: Tag confidence scoring** — Added `confidence_score` (Float) column to `Tag` model. Tags now carry per-tag confidence based on keyword match weight / 5. Conflict tag has confidence=0.9.
+- **Fix 4: Flexible cross-validation** — Implemented `_validate_consistency()` in classifier with these rules:
+  - Trigger: `document_type` is 不予中止诉讼 or 驳回中止申请 AND `primary_reason_code` is not null/unknown
+  - Action: preserves primary_reason (it could be the applicant's argument, not court's ruling)
+  - Adds tag "分类冲突待确认" with tag_type="conflict", confidence_score=0.9
+  - Multiplies SuspensionReason.confidence_score by 0.6
+  - Sets `conflict_detected=True` in result
+  - Rationale documented: distinguishes applicant's claimed reason from court's actual ruling
+- **UI enhancement**: Conflict documents show red border + "⚠ 需复核" banner in classification box; conflict tags rendered in red with bold + warning icon; low-confidence (<0.5) documents highlighted
+
+### Files Modified
+
+- `backend/models/suspension_reason.py` — removed `outside_153_type` column
+- `backend/models/tag.py` — added `confidence_score` column
+- `backend/services/reason_classifier.py` — added `_validate_consistency()`, changed outside_153_type to tag, added tag confidence
+- `backend/services/import_service.py` — removed outside_153_type from SR creation, added tag confidence
+- `backend/routers/batches.py` — removed outside_153_type from response, added tag confidence
+- `frontend/src/pages/DocumentDetail.tsx` — conflict UI (red border, ⚠ badge, confidence warning)
+
+### Tests / Checks
+
+- DB schema rebuild: Tags has confidence_score ✓, SR has no outside_153_type ✓
+- Normal case (裁定中止 + incapacity): primary=丧失诉讼行为能力, confidence=0.36, no conflict tag ✓
+- Conflict case (驳回中止申请 + other_153): primary preserved, confidence=0.16 (×0.6), tags=["刑民交叉", "分类冲突待确认"] ✓
+- Frontend TypeScript + build: passed
+
+---
+
+## 2026-05-23 - Phase 4: Suspension Reason Classification & AI Fallback
+
+### Goal
+
+Build a rule-based classification engine to automatically determine suspension reasons from legal bases and text keywords, with AI fallback for unclassifiable documents.
+
+### Completed
+
+- Created `suspension_keywords.json` — comprehensive 3-level keyword dictionary covering:
+  - 7 primary reason categories (153§1-6 + outside 153) with weighted keywords
+  - 7 related case types (civil/criminal/admin/arbitration/bankruptcy/enforcement/admin-review) with keywords
+  - 6 "other" reason subcategories (settlement/service/assessment/jurisdiction/external/court-discretion)
+  - 6 "outside 153" basis types
+  - 13 auxiliary tags (刑民交叉, 涉破产, 涉执行, 鉴定未完成, etc.)
+- Created `reason_classifier.py` — classification engine with 4-step primary reason logic:
+  1. Legal basis article→item mapping (item 2=incapacity, item 5=related case, etc.)
+  2. Keyword-weighted scoring fallback
+  3. Outside-153 detection from legal basis type
+  4. AI fallback marker for unclassifiable documents
+- Updated `field_extractor.py`: `extract_all_fields()` now calls `classify_reason()` and returns `suspension_reason` dict with primary_reason, code, secondary, tags, confidence_score, extraction_method
+- Updated `import_service.py`: writes `SuspensionReason` and `Tag` records after field extraction (both process_import and re_extract_document)
+- Updated `routers/batches.py`: document detail endpoint returns `suspension_reason` and `tags`
+- Updated `DocumentDetail.tsx`: green box for suspension reason classification (primary, code, related case type, secondary, outside type, confidence, method) + blue tag badges
+- Fixed legal basis item regex: changed `?` to `*` quantifier to capture the LAST 款/项 (preferring 项 over 款) — correctly handles "第一款第（二）项" → item=2
+
+### Files Created
+
+- `backend/services/data/suspension_keywords.json`
+- `backend/services/reason_classifier.py`
+
+### Files Modified
+
+- `backend/services/field_extractor.py` — added classifier call, fixed item regex
+- `backend/services/import_service.py` — added SuspensionReason + Tag insertion
+- `backend/routers/batches.py` — added suspension_reason + tags to detail response
+- `frontend/src/pages/DocumentDetail.tsx` — added SuspensionReason/Tag interfaces and display
+
+### Important Decisions
+
+- Classification follows "legal basis → keyword scoring → AI fallback" chain; legal basis item mapping has highest authority
+- Multiple items in one 条: `*` regex captures the LAST 项 (e.g., "第一款第（五）项" → item=5, not 1)
+- AI fallback is `pending_ai` marker only (no external API call); actual AI processing deferred to Phase 5 or manual correction
+- Primary reason code uses English slugs (death/incapacity/termination/force_majeure/related_case/other_153/outside_153) for easier querying
+- Tags are independent of primary classification; multiple tags can apply to one document
+
+### Tests / Checks
+
+- Unit test (4 scenarios): all passed
+  - Related case (item 5) → "必须以另一案审理结果为依据", related=关联刑事诉讼
+  - Incapacity (item 2) → "丧失诉讼行为能力"
+  - Outside 153 (bankruptcy law) → "153条体系之外", type=企业破产法, tag=涉破产程序
+  - No clear basis → unclassified, method=pending_ai
+- API test (complex document): primary=related_case, related_case=关联民事诉讼, tags=["涉破产程序", "和解履行中"], confidence=0.62
+- API test (simple incapacity): item=2, primary=incapacity, confidence=0.36 (regex fix verified)
+- Frontend TypeScript + build: passed
+
+### Known Issues
+
+- Confidence scores are heuristics; may need tuning with real document corpus
+- `outside_153_type` field in SuspensionReason overlaps with LegalBasis.outside_153_basis_type — some duplication
+- Tags are all-or-nothing: no per-tag confidence scoring
+- No cross-validation between primary reason and document type (e.g., 不予中止 + 第153条 = potential conflict)
+
+### Next Recommended Step
+
+Phase 5: Manual Correction — build the correction UI (left: original text, right: editable fields), save correction history, mark documents as 存疑/已修改/排除.
+
+---
+
+## 2026-05-23 - Bugfix: Phase 2+3 Known Issues
+
+### Goal
+
+Fix all 7 known issues identified during Phase 2 and Phase 3.
+
+### Completed
+
+- **Fix 1: Plaintiff/defendant noise** — Added `_clean_party_name()` to strip prefixes like "（原审原告）：", "上诉人（原审原告）：" → now returns clean name "张三"
+- **Fix 2: Item number with parentheses** — Extended legal basis regex to match `[（(]?数字[）)]?` around item numbers, supporting "第（五）项" format
+- **Fix 3: Multiple legal basis detection** — Changed from single regex search to `finditer` with dedup key; added standalone "第X条" pattern for references not preceded by 依照/依据/根据; extended context window from 40 to 100 chars
+- **Fix 4: Document title cleanup** — Title extraction now skips first line if it's just a court name pattern; looks for lines containing 裁定书/判决书/决定书/通知书/调解书
+- **Fix 5: Confidence scoring** — Added per-field confidence (high/medium/low) and overall `confidence_score` (0.0-1.0) based on weighted average of extraction quality
+- **Fix 6: Batch stats cumulative** — Changed from overwriting to incrementing `total_files`, `success_count`, `failed_count`, `duplicate_count` on each upload
+- **Fix 7: File size limit** — Added `MAX_FILE_SIZE = 100MB` check in upload endpoint; returns error if exceeded
+- Reordered document type detection: "裁定中止诉讼" checked before "执行中止" to avoid false positives
+
+### Files Modified
+
+- `backend/services/field_extractor.py` — Fixes 1-5 + doc type reorder
+- `backend/services/import_service.py` — Fix 6 (cumulative stats)
+- `backend/routers/batches.py` — Fix 7 (file size limit)
+
+### Tests / Checks
+
+- Python extractor test: Court ✓, Title ✓, Plaintiff ✓ (cleaned), Defendant ✓ (cleaned), 2 legal bases found ✓, confidence 0.82 ✓
+- API integration: upload success ✓, dedup ✓, cumulative stats (Total=1, Dup=1) ✓
+- Document type: "裁定中止诉讼" (not "执行中止") ✓
+- Frontend TypeScript + build: passed
+
+---
+
+## 2026-05-23 - Phase 3: Field Extraction
+
+### Goal
+
+Extract 11 core fields (court, region, level, date, year, document type, cause of action, procedure stage, parties, legal basis) from imported documents using regex rules and keyword classification. Establish legal article version mapping (old CPL articles → current Article 153).
+
+### Completed
+
+- Created `field_extractor.py` with regex-based extraction for all 11 core fields
+- Created `court_regions.json` mapping covering all 31 provinces + all intermediate/higher courts + special courts
+- Created `law_article_map.json` with CPL version history (1982/1991/2007/2012/2017/2021/2023) and article mapping (118→136→150→153)
+- Chinese date parsing: "二〇二三年八月二十日" → 2023-08-20
+- Chinese numeral parsing: "一百五十三" → 153 (handles 百/千/十/个位)
+- Old article mapping: Article 150 → in153=True, law_version=2012/2017年民事诉讼法
+- Updated `import_service.py` to auto-trigger field extraction after text extraction, writing to CaseRecord + LegalBasis tables
+- Added `re_extract_document()` function for re-running extraction on demand
+- Updated `routers/batches.py`: document list now includes extracted fields (case_number, court_name, court_region, decision_year, document_type, procedure_stage)
+- Added `/api/batches/documents/{id}` for full document detail (original text + case record + legal bases)
+- Added `/api/batches/documents/{id}/re-extract` endpoint
+- Created `DocumentDetail.tsx`: left-right split view (original text | extracted fields), display all fields + legal basis mapping
+- Updated `BatchDetail.tsx`: document table now shows case number, court, year, document type, procedure stage
+- Updated `App.tsx`: added `/documents/:id` route
+
+### Files Created
+
+- `backend/services/field_extractor.py` — core regex extractor (~280 lines)
+- `backend/services/data/court_regions.json` — 31 provinces + all intermediate courts
+- `backend/services/data/law_article_map.json` — CPL version mapping (7 versions)
+- `frontend/src/pages/DocumentDetail.tsx`
+
+### Files Modified
+
+- `backend/services/import_service.py` — added field extraction call in process_import + re_extract_document function
+- `backend/routers/batches.py` — expanded document list endpoint, added document detail + re-extract endpoints
+- `frontend/src/pages/BatchDetail.tsx` — added extracted field columns
+- `frontend/src/App.tsx` — added /documents/:id route
+
+### Important Decisions
+
+- Extraction runs automatically during import (no separate trigger needed)
+- Extraction failure does NOT block import — document is saved, fields are left empty/null
+- Law article version mapping used to normalize old article numbers to current Article 153
+- Chinese legal date format "二〇二三年八月二十日" handled with custom character-by-character year parser
+- Chinese numeral parsing rewritten to handle 百/千 units (original only handled 十)
+- `decision_date` stored as Python `date` object (not string) for SQLite compatibility
+- Document type detection reordered: "裁定中止诉讼" checked BEFORE "恢复审理" to avoid false positives
+
+### Tests / Checks
+
+- TypeScript compilation: passed (2 fixes needed: unused variable + missing interface field)
+- Frontend production build: passed
+- Backend API: batch create + upload + document detail all return 200
+- Court extraction: "广东省深圳市中级人民法院" → region=广东省, level=中级
+- Chinese date: "二〇二三年八月二十日" → 2023-08-20
+- Chinese article number: "一百五十三" → 153
+- Law article mapping: art=150 → in153=True, version=2012/2017年民事诉讼法
+- Document type: "裁定中止诉讼" (not "恢复审理")
+
+### Known Issues
+
+- Plaintiff/defendant extraction includes noise like "（原审原告）：" prefix
+- Legal basis "item" (项) extraction doesn't handle parenthesized numbers like "（五）"
+- Legal basis detection only finds the first article reference; may miss multiple legal bases
+- No confidence scoring on extracted fields yet (all marked pending_review)
+- Document title captures first line, which may just be court name
+
+### Next Recommended Step
+
+Phase 4: Suspension Reason Classification & AI Fallback — build keyword dictionaries, primary reason classification, secondary reason classification, related case type detection, and AI-based fallback for unclassifiable documents.
+
+---
+
+## 2026-05-23 - Phase 2: Import and Text Processing
+
+### Goal
+
+Implement file import (single, multi, folder, ZIP), PDF/Word/TXT/Markdown text extraction, file hash dedup, and import progress display.
+
+### Completed
+
+- Added `pdfplumber` and `python-docx` dependencies
+- Created `services/file_handler.py`: file saving, SHA256 hashing, format detection, ZIP extraction
+- Created `services/text_extractor.py`: PDF (pdfplumber), Word (python-docx), TXT (multi-encoding), Markdown text extraction
+- Created `services/import_service.py`: full import orchestration (receive → save → hash → dedup → extract → persist)
+- Updated `routers/batches.py`: added POST `/api/batches/{id}/upload`, GET `/api/batches/{id}/documents`, PUT `/api/batches/{id}`
+- Rewrote `frontend/src/pages/Import.tsx`: 2-step UI (create batch → select files), drag-and-drop with folder support, file list management, upload with result display
+- Updated `frontend/src/pages/BatchDetail.tsx`: batch stats table, document list with type/size/status columns, 3-second auto-refresh for progress, delete batch button
+
+### Files Created
+
+- `backend/services/__init__.py`
+- `backend/services/file_handler.py`
+- `backend/services/text_extractor.py`
+- `backend/services/import_service.py`
+
+### Files Modified
+
+- `backend/requirements.txt` — added pdfplumber, python-docx
+- `backend/routers/batches.py` — added upload, documents list, update endpoints
+- `frontend/src/pages/Import.tsx` — complete rewrite with full upload UI
+- `frontend/src/pages/BatchDetail.tsx` — added stats, document list, auto-refresh
+
+### Important Decisions
+
+- `pdfplumber` chosen over PyPDF2 for better Chinese text extraction
+- TXT extraction tries multiple encodings (utf-8, gbk, gb2312, gb18030, latin-1) for Chinese legal documents
+- ZIP extraction flattens directory structure, keeps only supported file types
+- Dedup is cross-batch: hash is checked against ALL existing documents, not just current batch
+- Folder upload via drag-and-drop uses `webkitGetAsEntry` API; folder selection button uses imperatively-created input element to avoid TypeScript `webkitdirectory` attribute issues
+- Batch stats (total_files, success_count, etc.) reflect the last import operation
+
+### Assumptions
+
+- PDF documents are text-based (not scanned images); OCR deferred
+- File sizes are within reasonable limits (< 100MB per file)
+- ZIP files contain only supported document formats
+
+### Tests / Checks
+
+- TypeScript compilation (`tsc --noEmit`): passed
+- Frontend production build: passed
+- Backend `/api/health`: passed (restarted successfully)
+- Batch creation via API: passed
+- TXT file upload + text extraction (Chinese): passed
+- Markdown file upload + text extraction: passed
+- Duplicate detection (same file re-upload → dup=1): passed
+- ZIP upload (1 ZIP → 3 extracted files): passed
+- Document list endpoint with 6 documents: passed
+- All 6 documents have correct file_type and import_status: passed
+
+### Known Issues
+
+- Batch stats (total_files) reflect last import operation count, not cumulative document count — acceptable for MVP, can refine later
+- No file size limit enforced server-side
+- No progress percentage during upload (document count updates after completion)
+- No PDF or Word test files used in automated testing
+- No frontend integration test (only API-level curl tests)
+
+### Next Recommended Step
+
+Phase 3: Field Extraction — extract court name, region, level, decision date/year, document type, cause of action, procedure stage, parties, legal basis, and suspension reason from imported documents.
+
+---
+
+## 2026-05-23 - Phase 1: Basic Project Setup
+
+### Goal
+
+Set up the local Web App foundation: frontend (React + Vite + TypeScript), backend (Python FastAPI), database (SQLite with 8 tables), file upload directory, batch management model, and basic page routing.
+
+### Completed
+
+- Created backend project with FastAPI, SQLAlchemy, SQLite
+- Created 8 ORM database models (Batch, Document, CaseRecord, LegalBasis, SuspensionReason, Tag, CorrectionLog, ExportRecord)
+- Created backend routers: `/api/health` and `/api/batches` CRUD
+- Created frontend project with Vite + React + TypeScript
+- Configured Vite proxy to backend
+- Installed react-router-dom and axios
+- Created 4 page components: Home, BatchList, BatchDetail, Import
+- Set up React Router with 4 routes
+- Created file upload directory `backend/uploads/`
+- Moved npm cache to D drive
+
+### Files Created
+
+- `backend/requirements.txt`
+- `backend/config.py`
+- `backend/database.py`
+- `backend/main.py`
+- `backend/models/__init__.py`
+- `backend/models/batch.py`
+- `backend/models/document.py`
+- `backend/models/case_record.py`
+- `backend/models/legal_basis.py`
+- `backend/models/suspension_reason.py`
+- `backend/models/tag.py`
+- `backend/models/correction_log.py`
+- `backend/models/export_record.py`
+- `backend/routers/__init__.py`
+- `backend/routers/health.py`
+- `backend/routers/batches.py`
+- `frontend/` (Vite scaffold + custom files)
+- `frontend/src/App.tsx`
+- `frontend/src/main.tsx`
+- `frontend/src/pages/Home.tsx`
+- `frontend/src/pages/BatchList.tsx`
+- `frontend/src/pages/BatchDetail.tsx`
+- `frontend/src/pages/Import.tsx`
+- `frontend/src/api/client.ts`
+- `frontend/vite.config.ts`
+
+### Files Modified
+
+- None (all new files)
+
+### Important Decisions
+
+- SQLite chosen over PostgreSQL for MVP rapid prototyping; can migrate later
+- React + Vite chosen over Next.js (no SSR needed for local desktop app)
+- All 8 SPEC-defined tables created upfront to avoid schema migrations during later phases
+- npm cache moved to D drive to save C drive space
+
+### Assumptions
+
+- The project runs locally on the developer's machine
+- Backend on port 8000, frontend on port 5173
+- Vite dev server proxies `/api` to backend
+
+### Tests / Checks
+
+- Backend import and FastAPI app creation: passed
+- SQLite database auto-creation with 8 tables: passed
+- Backend `/api/health` returns 200: passed
+- Backend `/api/batches/` returns empty array: passed
+- Frontend TypeScript compilation (`tsc --noEmit`): passed
+- Frontend production build (`npm run build`): passed
+- Frontend dev server starts on port 5173: passed
+- Vite proxy to backend (`/api/health`): passed
+
+### Known Issues
+
+- No UI styling applied (bare HTML only)
+- No batch file import logic implemented yet (Phase 2)
+- No tests added yet
+
+### Next Recommended Step
+
+Phase 2: Import and Text Processing — implement file import (single, multi, folder, ZIP), PDF/Word/TXT/Markdown text extraction, file hash dedup, and import progress display.
+
+---
+
+## 2026-XX-XX - Example: Basic Project Setup
+
+### Goal
+
+Set up the initial project structure and make sure the project can run locally.
+
+### Completed
+
+- Created the initial project folder structure.
+- Added basic frontend structure.
+- Added basic backend structure.
+- Added initial README instructions.
+
+### Files Created
+
+- `README.md`
+- `SPEC.md`
+- `CLAUDE.md`
+- `DEVELOPMENT_LOG.md`
+
+### Files Modified
+
+- None
+
+### Important Decisions
+
+- The project will be developed step by step.
+- The first version will focus on core MVP features.
+- Future features will not be implemented until the base structure is stable.
+
+### Assumptions
+
+- The project will run locally first.
+- Cloud deployment can be added later.
+
+### Tests / Checks
+
+- Project folder structure check: passed
+- Local startup check: pending
+- Build check: pending
+
+### Known Issues
+
+- No functional modules have been implemented yet.
+- No tests have been added yet.
+
+### Next Recommended Step
+
+Implement the first functional module according to `SPEC.md`.

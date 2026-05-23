@@ -1,0 +1,423 @@
+import json
+import os
+import re
+from datetime import datetime
+from typing import Any
+
+DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
+
+with open(os.path.join(DATA_DIR, "court_regions.json"), "r", encoding="utf-8") as f:
+    COURT_REGIONS = json.load(f)
+
+with open(os.path.join(DATA_DIR, "law_article_map.json"), "r", encoding="utf-8") as f:
+    LAW_ARTICLE_MAP = json.load(f)
+
+
+def extract_all_fields(text: str, file_name: str = "") -> dict[str, Any]:
+    conf = {"high": 0, "medium": 0, "low": 0}
+
+    def score(level: str):
+        conf[level] = conf.get(level, 0) + 1
+
+    result = {
+        "court_name": None,
+        "court_region": None,
+        "court_level": None,
+        "decision_date": None,
+        "decision_year": None,
+        "case_number": None,
+        "document_title": None,
+        "document_type": None,
+        "cause_of_action": None,
+        "procedure_stage": None,
+        "plaintiff_or_applicant": None,
+        "defendant_or_respondent": None,
+        "decision_result": None,
+        "is_suspension_related": True,
+        "legal_basis": [],
+        "recognition_status": "pending_review",
+        "confidence_score": 0.0,
+    }
+
+    if not text or not text.strip():
+        result["recognition_status"] = "failed"
+        return result
+
+    result["court_name"] = _extract_court_name(text)
+    score("high" if result["court_name"] else "low")
+    if result["court_name"]:
+        region, level = _resolve_court_region_level(result["court_name"])
+        result["court_region"] = region
+        result["court_level"] = level
+        score("high" if region else "medium")
+        score("high" if level else "medium")
+
+    result["document_title"] = _extract_document_title(text)
+    score("medium" if result["document_title"] else "low")
+
+    result["case_number"] = _extract_case_number(text)
+    score("high" if result["case_number"] else "low")
+
+    result["document_type"] = _extract_document_type(text)
+    result["decision_result"] = result["document_type"]
+    score("high" if result["document_type"] != "其他/无法识别" else "low")
+
+    date = _extract_decision_date(text)
+    if date:
+        result["decision_date"] = date.date()
+        result["decision_year"] = date.year
+        score("high")
+    else:
+        score("low")
+
+    result["cause_of_action"] = _extract_cause_of_action(text)
+    score("medium" if result["cause_of_action"] else "low")
+
+    result["procedure_stage"] = _extract_procedure_stage(text)
+    score("medium" if result["procedure_stage"] else "low")
+
+    plaintiffs, defendants = _extract_parties(text)
+    result["plaintiff_or_applicant"] = plaintiffs
+    result["defendant_or_respondent"] = defendants
+    score("medium" if plaintiffs or defendants else "low")
+
+    result["legal_basis"] = _extract_legal_basis(text)
+    score("high" if result["legal_basis"] else "low")
+
+    from services.reason_classifier import classify_reason
+    reason = classify_reason(text, result["legal_basis"], result.get("document_type", ""))
+    result["suspension_reason"] = reason
+
+    total = conf["high"] + conf["medium"] + conf["low"]
+    result["confidence_score"] = round((conf["high"] * 1.0 + conf["medium"] * 0.5) / max(total, 1), 2)
+    return result
+
+
+def _extract_court_name(text: str) -> str | None:
+    patterns = [
+        r"(最高人民法院[^\n，。；]*?)",
+        r"([^\n，。；]{0,6}高级人民法院)",
+        r"([^\n，。；]{2,20}中级人民法院)",
+        r"([^\n，。；]{2,20}人民法院)",
+    ]
+    for pat in patterns:
+        m = re.search(pat, text)
+        if m:
+            name = m.group(1).strip()
+            if len(name) >= 4 and ("法院" in name):
+                return _normalize_court_name(name)
+    return None
+
+
+def _normalize_court_name(name: str) -> str:
+    name = re.sub(r"^.*?[，。；\n]", "", name)
+    name = name.strip()
+    stop_words = ["审判长", "审判员", "代理审判员", "人民陪审员", "书记员", "法官助理"]
+    for w in stop_words:
+        if w in name:
+            name = name[: name.index(w)]
+    return name.strip()
+
+
+def _resolve_court_region_level(court_name: str) -> tuple[str | None, str | None]:
+    by_kw = COURT_REGIONS.get("by_keyword", {})
+    for keyword, info in by_kw.items():
+        if keyword in court_name:
+            return info["region"], info["level"]
+
+    level = None
+    if "高级人民法院" in court_name:
+        level = "高级"
+    elif "中级人民法院" in court_name or "海事法院" in court_name or "知识产权法院" in court_name or "互联网法院" in court_name or "金融法院" in court_name:
+        level = "中级"
+    elif "人民法院" in court_name:
+        level = "基层"
+
+    by_province = COURT_REGIONS.get("by_province", {})
+    for province, info in by_province.items():
+        if not info["region"]:
+            continue
+        keywords = info.get("level_keywords", [])
+        for kw in keywords:
+            if kw and kw in court_name:
+                return info["region"], level
+
+        if province in court_name and province not in ("海事", "知识产权", "互联网", "金融", "铁路运输", "解放军", "军事"):
+            return info["region"], level
+
+    aliases = COURT_REGIONS.get("region_aliases", {})
+    for alias, full in aliases.items():
+        if alias in court_name:
+            return full, level
+
+    return None, level
+
+
+def _extract_case_number(text: str) -> str | None:
+    # (2024)京0105民初12345号
+    m = re.search(r"[(（［\[]\s*(\d{4})\s*[)）］\]]\s*([^，。；\n]{3,30}?[号字])", text)
+    if m:
+        return f"({m.group(1)}){m.group(2).strip()}"
+    # 案号：XXX
+    m = re.search(r"案\s*号[：:]\s*(.{5,40})", text)
+    if m:
+        return m.group(1).strip()
+    return None
+
+
+def _extract_document_title(text: str) -> str | None:
+    lines = [l.strip() for l in text.strip().split("\n") if l.strip()]
+    for line in lines[:5]:
+        if re.search(r"(?:裁定书|判决书|决定书|通知书|调解书)", line):
+            return line[:100]
+        if "人民法院" in line and len(line) < 30:
+            continue
+        if line and len(line) <= 100 and not re.match(r"^[一-鿿]{2,30}(?:高级|中级|基层)?人民法院$", line):
+            if any(kw in line for kw in ["民事", "刑事", "行政", "裁定", "判决", "决定", "通知", "调解"]):
+                return line[:100]
+    return None
+
+
+def _extract_document_type(text: str) -> str:
+    text_all = text[:2000]
+
+    types_check = [
+        ("不予中止诉讼", ["不予中止", "不准中止"]),
+        ("驳回中止申请", ["驳回.*?中止", "中止.*?申请.*?驳回"]),
+        ("裁定中止诉讼", ["中止.*?诉讼|诉讼.*?中止|裁定.*?中止"]),
+        ("执行中止", ["执行.*?中止|中止执行"]),
+        ("仲裁程序中止", ["仲裁.*?中止"]),
+        ("恢复审理", ["恢复审理", "恢复诉讼"]),
+    ]
+
+    for type_name, keywords in types_check:
+        for kw in keywords:
+            if re.search(kw, text_all):
+                return type_name
+
+    return "其他/无法识别"
+
+
+def _extract_decision_date(text: str) -> datetime | None:
+    patterns = [
+        (r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", "arabic"),
+        (r"(\d{4})\s*[-/\.]\s*(\d{1,2})\s*[-/\.]\s*(\d{1,2})", "arabic"),
+        (r"([零〇O一二三四五六七八九]{2,4})\s*年\s*([一二三四五六七八九十廿卅]{1,3})\s*月\s*([一二三四五六七八九十廿卅]{1,3})\s*日", "chinese"),
+    ]
+    for pat, style in patterns:
+        m = re.search(pat, text)
+        if m:
+            try:
+                groups = m.groups()
+                if style == "arabic":
+                    y = int(groups[0])
+                    m_val = int(groups[1])
+                    d = int(groups[2])
+                else:
+                    y = _cn_year_to_int(groups[0])
+                    m_val = _cn_num_to_int(groups[1])
+                    d = _cn_num_to_int(groups[2])
+                if 1900 <= y <= 2099 and 1 <= m_val <= 12 and 1 <= d <= 31:
+                    return datetime(y, m_val, d)
+            except (ValueError, IndexError):
+                continue
+    return None
+
+
+_CHINESE_NUMS = {
+    "零": 0, "〇": 0, "O": 0,
+    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+    "六": 6, "七": 7, "八": 8, "九": 9,
+    "十": 10, "廿": 20, "卅": 30,
+    "百": 100, "千": 1000,
+}
+
+
+def _cn_num_to_int(s: str) -> int:
+    if not s:
+        return 0
+    if s.isdigit():
+        return int(s)
+    s = s.strip()
+    if s in _CHINESE_NUMS:
+        return _CHINESE_NUMS[s]
+
+    result = 0
+    section = 0
+    for ch in s:
+        if ch in _CHINESE_NUMS:
+            val = _CHINESE_NUMS[ch]
+            if val >= 10:
+                if section == 0:
+                    section = 1
+                result += section * val
+                section = 0
+            else:
+                section = val
+        else:
+            return 0
+    result += section
+    return result
+
+
+def _cn_year_to_int(s: str) -> int:
+    """Convert Chinese year like '二〇二四' or '二零二四' to 2024."""
+    if s.isdigit():
+        return int(s)
+    result = 0
+    for ch in s:
+        if ch in _CHINESE_NUMS:
+            val = _CHINESE_NUMS[ch]
+            if val < 10:
+                result = result * 10 + val
+            else:
+                return 0
+        else:
+            return 0
+    return result
+
+
+def _extract_cause_of_action(text: str) -> str | None:
+    m = re.search(r"案\s*由[：:]\s*(.{2,80}?)(?:\n|。|，)", text[:1000])
+    if m:
+        return m.group(1).strip()
+    m = re.search(r"((?:[^\n，。；]{2,20}(?:纠纷|争议|侵权|合同|权属|确认)))", text[:800])
+    if m:
+        return m.group(1).strip()
+    return None
+
+
+def _extract_procedure_stage(text: str) -> str | None:
+    text_300 = text[:600]
+    checks = [
+        ("二审", ["二审", "二审程序", "上诉", "上诉人", "被上诉人", "二审法院"]),
+        ("再审", ["再审", "审判监督程序", "再审申请人", "抗诉"]),
+        ("执行", ["执行程序", "执行案件", "执行法院", "执行异议"]),
+        ("仲裁", ["仲裁程序", "仲裁庭", "仲裁委员会"]),
+        ("一审", ["一审", "一审程序", "一审法院"]),
+    ]
+    for stage, keywords in checks:
+        for kw in keywords:
+            if kw in text_300:
+                return stage
+    return None
+
+
+def _clean_party_name(raw: str) -> str:
+    """Remove prefixes like （原审原告）, 原审被告, etc."""
+    raw = raw.strip().lstrip("：:").strip()
+    raw = re.sub(r"^[（(][^）)]*[）)]\s*", "", raw)
+    raw = re.sub(r"^(?:原审|一审|二审|再审|申请)?(?:原告|被告|申请人|被申请人|上诉人|被上诉人|申请执行人|被执行人)\s*", "", raw)
+    raw = raw.strip().lstrip("：:").strip()
+    return raw
+
+
+def _extract_parties(text: str) -> tuple[str | None, str | None]:
+    plaintiff = None
+    defendant = None
+
+    # Try to find plaintiff — handle patterns like "原告：张三", "（原审原告）：张三", "上诉人（原审原告）：张三"
+    m = re.search(r"(?:原告|申请人|上诉人|再审申请人|申请执行人)\s*[）)]?\s*[：:]\s*([^\n，。；]{2,50})", text[:1500])
+    if m:
+        plaintiff = _clean_party_name(m.group(1))
+
+    m = re.search(r"(?:被告|被申请人|被上诉人|被申请执行人|被执行人)\s*[）)]?\s*[：:]\s*([^\n，。；]{2,50})", text[:1500])
+    if m:
+        defendant = _clean_party_name(m.group(1))
+
+    return plaintiff, defendant
+
+
+def _extract_legal_basis(text: str) -> list[dict]:
+    results = []
+    seen = set()
+
+    # Pattern 1: "依照/依据/根据...《法律》第X条第Y项"
+    law_pattern = r"(?:依照|依据|根据)[^，。；\n]{0,100}?(?:《([^》]+)》)?\s*(?:第\s*([\d一二三四五六七八九十百零〇]+)\s*条)?(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*"
+    for m in re.finditer(law_pattern, text):
+        law_name = m.group(1) or ""
+        article = _parse_article_number(m.group(2) or "")
+        item = _parse_article_number(m.group(3) or "") if m.group(3) else None
+        key = f"{law_name}:{article}:{item}"
+        if article and key not in seen:
+            seen.add(key)
+            basis = {
+                "original_law_name": law_name.strip() or "中华人民共和国民事诉讼法",
+                "original_article_number": article,
+                "original_item_number": item,
+                "original_legal_text": m.group(0).strip(),
+            }
+            basis.update(_normalize_article(law_name.strip(), article, item or ""))
+            results.append(basis)
+
+    # Pattern 2: Standalone "第X条" references anywhere in text
+    standalone = re.finditer(r"(?:《([^》]+)》)?\s*第\s*([\d一二三四五六七八九十百零〇]+)\s*条(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*", text)
+    for m in standalone:
+        law_name = m.group(1) or ""
+        article = _parse_article_number(m.group(2))
+        item = _parse_article_number(m.group(3) or "") if m.group(3) else None
+        key = f"{law_name}:{article}:{item}"
+        if article and key not in seen:
+            seen.add(key)
+            basis = {
+                "original_law_name": law_name.strip() or "中华人民共和国民事诉讼法",
+                "original_article_number": article,
+                "original_item_number": item,
+                "original_legal_text": m.group(0).strip(),
+            }
+            basis.update(_normalize_article(law_name.strip(), article, item or ""))
+            results.append(basis)
+
+    return results
+
+
+def _parse_article_number(raw: str) -> str:
+    if not raw:
+        return ""
+    raw = raw.strip()
+    if raw.isdigit():
+        return raw
+    try:
+        return str(_cn_num_to_int(raw))
+    except (ValueError, TypeError):
+        return raw
+
+
+def _normalize_article(law_name: str, article: str, item: str) -> dict:
+    is_153 = False
+    outside_type = None
+    current_art = article
+    current_item = item
+    law_version = ""
+
+    article_map = LAW_ARTICLE_MAP.get("article_to_current_153", {})
+    if article in article_map:
+        info = article_map[article]
+        is_153 = info.get("is_153_equivalent", False)
+        current_art = "153"
+        law_version = info.get("law", "")
+        if item:
+            current_item = item
+    elif "民事诉讼法" in law_name or not law_name:
+        if article == "153":
+            is_153 = True
+            current_art = "153"
+        else:
+            outside_type = "民诉法其他条文"
+    else:
+        outside_type_map = {
+            "企业破产法": "企业破产法",
+            "仲裁法": "仲裁法",
+            "行政诉讼法": "行政诉讼法",
+            "刑事诉讼法": "刑事诉讼法",
+        }
+        outside_type = outside_type_map.get(law_name, "其他法律/不明")
+
+    return {
+        "is_within_153_system": is_153,
+        "outside_153_basis_type": outside_type,
+        "normalized_law_category": "民诉法诉讼中止一般条款" if is_153 else ("153条体系之外" if outside_type else ""),
+        "current_equivalent_article": current_art,
+        "current_equivalent_item": current_item or None,
+        "law_version": law_version,
+    }
