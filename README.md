@@ -58,15 +58,24 @@ docker compose up -d
 bash backend/backup.sh
 
 # Windows PowerShell
-cd backend
-.\backup.ps1
+.\scripts\backup.ps1
 ```
 
-备份文件保存在 `backend/backups/`。
+备份 ZIP 文件保存在 `backend/backups/`，包含数据库、上传文件和导出文件。默认排除 `.env`。
 
 ## 数据恢复
 
-将备份文件复制回 `backend/data/data.db`，重启后端即可。
+```bash
+# Windows PowerShell
+.\scripts\restore.ps1 backend\backups\backup_20260524_143000.zip
+```
+
+恢复前如检测到现有数据，自动创建恢复前安全备份 (`pre_restore_*.zip`)。恢复后需重启后端。
+
+```bash
+# Linux / macOS（手动恢复）
+cp path/to/restored/data.db backend/data/data.db
+```
 
 ## 项目结构
 

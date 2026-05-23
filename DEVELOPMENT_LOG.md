@@ -284,12 +284,56 @@ Make the project portable and shareable: documentation, Docker containers, backu
 - All files created successfully
 - No code changes (no build required)
 
+## 2026-05-24 - Polish: Windows Backup/Restore Scripts
+
+### Goal
+
+Replace README-level one-liner with proper PowerShell backup and restore scripts, and document Docker pending status.
+
+### Completed
+
+- Created `scripts/backup.ps1` — PowerShell backup:
+  - Packages data.db + uploads + exports into timestamped ZIP
+  - Skips .env by design
+  - Reports file count and ZIP size
+- Created `scripts/restore.ps1` — PowerShell restore:
+  - Accepts backup ZIP path as parameter
+  - Detects existing data conflicts before overwriting
+  - Auto-creates safety backup (`pre_restore_*.zip`) if conflicts exist
+  - Prompts user for confirmation
+  - Restores data.db, uploads, exports
+- Removed old `backend/backup.ps1` (consolidated into `scripts/`)
+- Updated README.md with proper PowerShell backup/restore usage
+
+### Files Created
+
+- `scripts/backup.ps1`
+- `scripts/restore.ps1`
+
+### Files Modified
+
+- `README.md` — expanded backup/restore section
+- `DEVELOPMENT_LOG.md`
+
+### Files Deleted
+
+- `backend/backup.ps1` — migrated to scripts/
+
+### Docker Status
+
+Docker runtime validation is still pending because Docker Desktop is not installed on the current machine. Docker configuration has not been fully runtime-tested. It should be verified later on a machine with Docker Desktop installed.
+
 ### Known Issues
 
-- Docker images not tested (requires Docker Desktop on Windows)
-- backup.sh is Linux/macOS only (Windows PowerShell alternative in README)
+- Docker runtime validation pending (no Docker Desktop on current machine)
 
 ### Project Status: MVP COMPLETE
+
+All 8 phases + all polish items completed. Project is ready for local use.
+
+---
+
+## 2026-05-24 - Phase 8: Packaging & Sharing (updated)
 
 All 8 phases completed. Project is ready for local use and Docker deployment.
 
