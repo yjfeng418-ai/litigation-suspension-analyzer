@@ -190,6 +190,13 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Tag Status
+
+- **v0.1.0-mvp 标签已撤销**：打标签后发现导入功能全部失败，不符合 MVP 验收标准。标签已通过 `git tag -d v0.1.0-mvp` 删除。commit 保留，未回滚代码。
+- 当前版本**不能**作为稳定 MVP，需修复导入全部失败问题后重新验收、重新打标签。
+
+---
+
 ## 2026-05-24 - Bugfix: Restore Folder Selection Button
 
 ### Goal
