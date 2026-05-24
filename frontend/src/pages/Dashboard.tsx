@@ -56,10 +56,10 @@ function barOption(data: StatItem[], title: string) {
   return {
     title: { text: title, left: 'center', textStyle: { fontSize: 14 } },
     tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: data.map(d => d.name), axisLabel: { rotate: 45, fontSize: 10 } },
-    yAxis: { type: 'value' },
+    xAxis: { type: 'category', data: data.map(d => d.name), axisLabel: { rotate: 45, fontSize: 10, margin: 8 } },
+    yAxis: { type: 'value', axisLabel: { margin: 8 } },
     series: [{ type: 'bar', data: data.map(d => d.value) }],
-    grid: { bottom: 60, top: 50 },
+    grid: { bottom: 70, top: 60, left: 50, right: 10, containLabel: true },
   };
 }
 
@@ -67,16 +67,16 @@ function stackedBarOption(cross: CrossData, title: string) {
   return {
     title: { text: title, left: 'center', textStyle: { fontSize: 14 } },
     tooltip: { trigger: 'axis' },
-    legend: { type: 'scroll', top: 28, textStyle: { fontSize: 10 } },
-    xAxis: { type: 'category', data: cross.regions, axisLabel: { rotate: 45, fontSize: 9 } },
-    yAxis: { type: 'value' },
+    legend: { type: 'scroll', top: 35, textStyle: { fontSize: 10 } },
+    xAxis: { type: 'category', data: cross.regions, axisLabel: { rotate: 45, fontSize: 9, margin: 6 } },
+    yAxis: { type: 'value', axisLabel: { margin: 8 } },
     series: cross.reasons.map((reason, i) => ({
       name: reason,
       type: 'bar',
       stack: 'total',
       data: cross.data.map(row => row[i] || 0),
     })),
-    grid: { bottom: 60, top: 60, left: 40, right: 10 },
+    grid: { bottom: 70, top: 90, left: 50, right: 10, containLabel: true },
   };
 }
 
@@ -184,16 +184,16 @@ export default function Dashboard() {
     const result = res.data;
     if (result.type === 'cross') {
       setCustomChartOption({
-        title: { text: `${FIELD_OPTIONS.find(f => f.value === customField1)?.label || ''} × ${FIELD_OPTIONS.find(f => f.value === customField2)?.label || ''}` },
+        title: { text: `${FIELD_OPTIONS.find(f => f.value === customField1)?.label || ''} × ${FIELD_OPTIONS.find(f => f.value === customField2)?.label || ''}`, left: 'center' },
         tooltip: { trigger: 'axis' },
-        legend: { type: 'scroll', top: 25 },
-        xAxis: { type: 'category', data: result.field1, axisLabel: { rotate: 45, fontSize: 10 } },
-        yAxis: { type: 'value' },
+        legend: { type: 'scroll', top: 35, textStyle: { fontSize: 10 } },
+        xAxis: { type: 'category', data: result.field1, axisLabel: { rotate: 45, fontSize: 10, margin: 6 } },
+        yAxis: { type: 'value', axisLabel: { margin: 8 } },
         series: result.field2.map((label: string, i: number) => ({
           name: label, type: 'bar', stack: 'total',
           data: result.data.map((row: number[]) => row[i] || 0),
         })),
-        grid: { bottom: 60, top: 60 },
+        grid: { bottom: 70, top: 90, left: 50, right: 10, containLabel: true },
       });
     } else {
       setCustomChartOption(barOption(
@@ -255,6 +255,37 @@ export default function Dashboard() {
         <div style={{ border: '1px solid #eee', padding: 4 }}>
           <ChartBox option={pieOption(data.reason_stats, '中止事由一级分类')} deps={[data]} />
         </div>
+        {data.tag_stats.length > 0 && (
+          <div style={{ border: '1px solid #eee', padding: 4 }}>
+            <ChartBox option={pieOption(data.tag_stats, '辅助标签出现次数分布（补充统计）')} deps={[data]} />
+            <p style={{ fontSize: '0.8em', color: '#666', margin: '4px 0 2px' }}>
+              说明：本图统计的是主要中止原因之外的辅助标签出现次数。一份文书可能包含多个辅助标签，因此各标签占比不等同于文书占比。
+            </p>
+            <table style={{ fontSize: '0.8em', borderCollapse: 'collapse', marginTop: 4, width: '100%' }}>
+              <thead>
+                <tr style={{ background: '#f0f0f0' }}>
+                  <th style={{ border: '1px solid #ddd', padding: '2px 6px', textAlign: 'left' }}>标签名称</th>
+                  <th style={{ border: '1px solid #ddd', padding: '2px 6px', textAlign: 'right' }}>出现次数</th>
+                  <th style={{ border: '1px solid #ddd', padding: '2px 6px', textAlign: 'right' }}>占比</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.tag_stats.map((t) => {
+                  const total = data.tag_stats.reduce((s, x) => s + x.value, 0);
+                  return (
+                    <tr key={t.name}>
+                      <td style={{ border: '1px solid #eee', padding: '2px 6px' }}>{t.name}</td>
+                      <td style={{ border: '1px solid #eee', padding: '2px 6px', textAlign: 'right' }}>{t.value}</td>
+                      <td style={{ border: '1px solid #eee', padding: '2px 6px', textAlign: 'right' }}>
+                        {total > 0 ? (t.value / total * 100).toFixed(1) + '%' : '-'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
         {data.related_case_stats.length > 0 && (
           <div style={{ border: '1px solid #eee', padding: 4 }}>
             <ChartBox option={pieOption(data.related_case_stats, '▸ 关联案件类型（下钻）')} deps={[data]} />
@@ -263,11 +294,6 @@ export default function Dashboard() {
         {data.other_reason_stats.length > 0 && (
           <div style={{ border: '1px solid #eee', padding: 4 }}>
             <ChartBox option={pieOption(data.other_reason_stats, '▸ 其他中止情形（下钻）')} deps={[data]} />
-          </div>
-        )}
-        {data.tag_stats.length > 0 && (
-          <div style={{ border: '1px solid #eee', padding: 4 }}>
-            <ChartBox option={pieOption(data.tag_stats, '辅助标签分布')} deps={[data]} />
           </div>
         )}
         <div style={{ border: '1px solid #eee', padding: 4 }}>
@@ -279,6 +305,7 @@ export default function Dashboard() {
         <div style={{ border: '1px solid #eee', padding: 4 }}>
           <ChartBox option={pieOption(data.applicant_stats, '中止申请主体')} deps={[data]} />
         </div>
+
         <div style={{ border: '1px solid #eee', padding: 4, gridColumn: '1 / -1' }}>
           <ChartBox option={barOption(data.region_stats, '地区文书数量')} height={350} deps={[data]} />
         </div>

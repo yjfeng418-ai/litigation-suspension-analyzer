@@ -190,6 +190,44 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - UI: Improve Custom Statistics Chart Spacing
+
+### Goal
+
+Fix cramped chart layout in custom statistics — title, legend, axis labels too close together.
+
+### Completed
+
+Adjusted ECharts grid/legend/axis spacing in 3 chart configs:
+- `barOption`: grid bottom 60→70, top 50→60, +left/right/containLabel, +axisLabel margin
+- `stackedBarOption`: legend top 28→35, grid bottom 60→70, top 60→90, +containLabel
+- Custom cross chart: legend top 25→35, grid bottom 60→70, top 60→90, +containLabel, +axis margin
+
+### Files Modified
+
+- `frontend/src/pages/Dashboard.tsx`
+
+---
+
+## 2026-05-24 - UI: Move Auxiliary Tag Chart Below Primary Reason Chart
+
+### Goal
+
+Reduce user confusion — the auxiliary tag chart looked like a peer to the primary reason chart but it's a supplementary breakdown. Move it directly below the main suspension reason pie chart and add clarifying note.
+
+### Completed
+
+- Moved "辅助标签出现次数分布" chart from position 8 (after applicant chart) to position 2 (directly below "中止事由一级分类")
+- Updated note: "本图统计的是主要中止原因之外的辅助标签出现次数"
+- Title includes "（补充统计）" suffix to distinguish from core charts
+- Kept the occurrence table below the chart
+
+### Files Modified
+
+- `frontend/src/pages/Dashboard.tsx`
+
+---
+
 ## 2026-05-24 - Bugfix: Statistics Batch Filter Not Applied
 
 ### Goal
