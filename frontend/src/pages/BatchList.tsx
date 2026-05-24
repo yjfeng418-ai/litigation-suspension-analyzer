@@ -66,8 +66,10 @@ export default function BatchList() {
   return (
     <div>
       <h1>导入批次列表</h1>
-      <Link to="/import">新建导入</Link>
-      <Link to="/">返回首页</Link>
+      <div style={{ display: 'flex', gap: 12, marginBottom: 10 }}>
+        <Link to="/import" style={{ textDecoration: 'none', padding: '4px 12px', border: '1px solid #1a6fc4', borderRadius: 4, color: '#1a6fc4', fontSize: '0.95em' }}>新建导入</Link>
+        <Link to="/" style={{ textDecoration: 'none', padding: '4px 12px', border: '1px solid #888', borderRadius: 4, color: '#555', fontSize: '0.95em' }}>返回首页</Link>
+      </div>
 
       {batches.length === 0 ? (
         <p>暂无批次，请先导入文书。</p>

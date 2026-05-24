@@ -209,6 +209,43 @@ Adjusted ECharts grid/legend/axis spacing in 3 chart configs:
 
 ---
 
+## 2026-05-24 - UI: Separate Batch List Navigation Links
+
+### Goal
+
+Fix "新建导入" and "返回首页" links appearing as one continuous string on the batch list page.
+
+### Completed
+
+- Changed inline text links to spaced button-style links with border and padding
+- Added `display: flex; gap: 12px` container
+
+### Files Modified
+
+- `frontend/src/pages/BatchList.tsx`
+
+---
+
+## 2026-05-24 - UI: Improve Homepage Title and Navigation
+
+### Goal
+
+Rename tool to "民事诉讼中止制度分析工具", improve homepage layout with card-style navigation.
+
+### Completed
+
+- Changed title from "诉讼中止裁定书分析工具" to "民事诉讼中止制度分析工具"
+- Added subtitle explaining tool purpose
+- Replaced bullet list with 2×2 card grid (hover shadow, larger click targets)
+- Four cards: 导入批次管理, 新建导入, 统计看板, 数据导出
+- Each card has title + one-line description
+
+### Files Modified
+
+- `frontend/src/pages/Home.tsx`
+
+---
+
 ## 2026-05-24 - UI: Remove Duplicate Fixed Region×Reason Chart
 
 ### Goal
