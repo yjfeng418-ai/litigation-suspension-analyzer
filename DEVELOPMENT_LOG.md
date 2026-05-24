@@ -209,6 +209,26 @@ Adjusted ECharts grid/legend/axis spacing in 3 chart configs:
 
 ---
 
+## 2026-05-24 - UI: Remove Duplicate Fixed Region×Reason Chart
+
+### Goal
+
+Reduce page redundancy — the fixed "地区 × 中止原因 交叉统计" chart duplicates the custom statistics module which can generate the same chart.
+
+### Completed
+
+- Removed the fixed region×reason stacked bar chart from the preset dashboard
+- Custom statistics still supports "法院地区 × 中止原因" cross-tabulation
+- Added "常用组合" hint in custom stats section
+- Removed unused `stackedBarOption` function and `CrossData` interface
+- Backend `region_reason_cross` endpoint and data retained (used by custom stats)
+
+### Files Modified
+
+- `frontend/src/pages/Dashboard.tsx`
+
+---
+
 ## 2026-05-24 - Bugfix: Court Name Extraction from Document Header
 
 ### Goal

@@ -63,23 +63,6 @@ function barOption(data: StatItem[], title: string) {
   };
 }
 
-function stackedBarOption(cross: CrossData, title: string) {
-  return {
-    title: { text: title, left: 'center', textStyle: { fontSize: 14 } },
-    tooltip: { trigger: 'axis' },
-    legend: { type: 'scroll', top: 35, textStyle: { fontSize: 10 } },
-    xAxis: { type: 'category', data: cross.regions, axisLabel: { rotate: 45, fontSize: 9, margin: 6 } },
-    yAxis: { type: 'value', axisLabel: { margin: 8 } },
-    series: cross.reasons.map((reason, i) => ({
-      name: reason,
-      type: 'bar',
-      stack: 'total',
-      data: cross.data.map(row => row[i] || 0),
-    })),
-    grid: { bottom: 70, top: 90, left: 50, right: 10, containLabel: true },
-  };
-}
-
 function useChart(option: any, deps: any[] = []) {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
@@ -309,16 +292,14 @@ export default function Dashboard() {
         <div style={{ border: '1px solid #eee', padding: 4, gridColumn: '1 / -1' }}>
           <ChartBox option={barOption(data.region_stats, '地区文书数量')} height={350} deps={[data]} />
         </div>
-        {data.region_reason_cross.regions.length > 0 && (
-          <div style={{ border: '1px solid #eee', padding: 4, gridColumn: '1 / -1' }}>
-            <ChartBox option={stackedBarOption(data.region_reason_cross, '地区 × 中止原因 交叉统计')} height={450} deps={[data]} />
-          </div>
-        )}
       </div>
 
       {/* Custom Stats */}
       <div style={{ border: '1px solid #ccc', padding: 10, marginTop: 15, background: '#fafafa' }}>
         <h3>自定义统计</h3>
+        <p style={{ fontSize: '0.8em', color: '#666', margin: '0 0 4px' }}>
+          常用组合：法院地区 × 中止原因、裁定年份 × 中止原因、程序阶段 × 裁定结果
+        </p>
         <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
           <select value={customField1} onChange={e => setCustomField1(e.target.value)}>
             {FIELD_OPTIONS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
