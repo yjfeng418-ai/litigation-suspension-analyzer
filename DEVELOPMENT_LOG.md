@@ -190,6 +190,35 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Bugfix: Statistics Batch Filter Not Applied
+
+### Goal
+
+Fix statistics dashboard showing identical results regardless of selected batch in the filter dropdown.
+
+### Root Cause
+
+Two bugs:
+1. `_apply_filters` joined Document for batch_ids filter, then the overview function joined Document AGAIN for deleted_at check → double inner join on same table → SQLAlchemy 500 error
+2. When no batch_ids was specified, deleted_at check used `isouter=True` which let orphan records pass through
+
+### Fix
+
+Unified `_apply_filters` to always inner-join Document and Batch, filter deleted_at, then apply batch_ids if specified. Removed duplicate join from overview. No conditional branching.
+
+### Files Modified
+
+- `backend/routers/statistics.py` — `_apply_filters()` simplified, duplicate join removed
+
+### Tests / Checks
+
+- All batches: total=7 + individual batch totals sum correctly ✓
+- Batch A (7 docs): shows 7, Batch B (0 docs): shows 0 ✓
+- Different batches → different statistics ✓
+- Frontend build: 0 errors ✓
+
+---
+
 ## 2026-05-24 - Bugfix: Decision Date Extraction Accuracy
 
 ### Goal

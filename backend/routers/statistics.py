@@ -13,11 +13,17 @@ router = APIRouter(prefix="/api/statistics", tags=["statistics"])
 
 
 def _apply_filters(query, db: Session, filters: dict):
+    # Always join Document and Batch (inner join → excludes orphan records)
+    from models.document import Document as DocFilter
+    from models.batch import Batch as BatchFilter
+    query = query.join(DocFilter, CaseRecord.document_id == DocFilter.document_id)\
+                 .join(BatchFilter, DocFilter.batch_id == BatchFilter.batch_id)\
+                 .filter(BatchFilter.deleted_at.is_(None))
+
     if filters.get("batch_ids"):
         ids = [int(x) for x in filters["batch_ids"].split(",") if x.strip()]
         if ids:
-            query = query.join(Document, CaseRecord.document_id == Document.document_id)
-            query = query.filter(Document.batch_id.in_(ids))
+            query = query.filter(DocFilter.batch_id.in_(ids))
 
     if filters.get("year_from"):
         query = query.filter(CaseRecord.decision_year >= int(filters["year_from"]))
@@ -80,13 +86,7 @@ def overview(
 
     base = db.query(CaseRecord)
     base = _apply_filters(base, db, filters)
-
-    # Exclude orphaned records and soft-deleted batches
-    from models.document import Document
-    from models.batch import Batch
-    base = base.join(Document, CaseRecord.document_id == Document.document_id)\
-             .join(Batch, Document.batch_id == Batch.batch_id)\
-             .filter(Batch.deleted_at.is_(None))
+    # deleted_at / orphan exclusion is now handled inside _apply_filters
 
     # Year stats
     year_rows = base.with_entities(CaseRecord.decision_year, func.count()).group_by(CaseRecord.decision_year).order_by(CaseRecord.decision_year).all()
