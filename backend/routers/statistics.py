@@ -247,8 +247,14 @@ def filter_values(db: Session = Depends(get_db)):
     reason_codes = [r[0] for r in db.query(SuspensionReason.primary_reason_code).filter(SuspensionReason.primary_reason_code.isnot(None)).distinct().all()]
 
     batches = []
-    for b in db.query(Batch.batch_id, Batch.batch_name).order_by(Batch.imported_at.desc()).all():
-        batches.append({"batch_id": b[0], "batch_name": b[1]})
+    for b in db.query(Batch.batch_id, Batch.batch_name, Batch.imported_at)\
+               .filter(Batch.deleted_at.is_(None))\
+               .order_by(Batch.imported_at.desc()).all():
+        batches.append({
+            "batch_id": b[0],
+            "batch_name": b[1],
+            "imported_at": b[2].isoformat() if b[2] else None,
+        })
 
     return {
         "regions": sorted([r for r in regions if r]),

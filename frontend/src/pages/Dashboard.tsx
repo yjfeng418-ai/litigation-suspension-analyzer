@@ -36,7 +36,7 @@ interface FilterValues {
   procedure_stages: string[];
   primary_reason_codes: string[];
   tags: string[];
-  batches: { batch_id: number; batch_name: string }[];
+  batches: { batch_id: number; batch_name: string; imported_at: string | null }[];
 }
 
 function pieOption(data: StatItem[], title: string) {
@@ -216,7 +216,9 @@ export default function Dashboard() {
           <select value={filters.batch_ids || ''} onChange={e => handleFilterChange('batch_ids', e.target.value)}>
             <option value="">全部批次</option>
             {filterValues?.batches.map(b => (
-              <option key={b.batch_id} value={String(b.batch_id)}>{b.batch_name}</option>
+              <option key={b.batch_id} value={String(b.batch_id)}>
+                {b.batch_name} (#{b.batch_id}{b.imported_at ? `, ${new Date(b.imported_at).toLocaleDateString()}` : ''})
+              </option>
             ))}
           </select>
           <select value={filters.region || ''} onChange={e => handleFilterChange('region', e.target.value)}>

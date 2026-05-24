@@ -190,6 +190,36 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Bugfix: Align Statistics Batch Filter with Active Batch List
+
+### Goal
+
+Fix statistics dashboard batch filter dropdown showing more batches than the batch management page. The filter-values endpoint was not excluding soft-deleted batches.
+
+### Root Cause
+
+`GET /api/statistics/filter-values` queried `Batch` table without `WHERE deleted_at IS NULL`, while the batch list endpoint correctly filtered deleted batches.
+
+### Fix
+
+- Added `.filter(Batch.deleted_at.is_(None))` to `filter_values` endpoint
+- Return `imported_at` in filter-values response for dropdown differentiation
+- Updated Dashboard dropdown label to show `batch_name (#ID, date)` for duplicate batch names
+
+### Files Modified
+
+- `backend/routers/statistics.py` — filter deleted_at + return imported_at
+- `frontend/src/pages/Dashboard.tsx` — dropdown label with ID + date
+
+### Tests / Checks
+
+- Batch list: 4 batches, Filter dropdown: 4 batches ✓
+- Counts match ✓
+- Duplicate names distinguishable via ID + date ✓
+- Frontend build: 0 errors ✓
+
+---
+
 ## 2026-05-24 - Bugfix: Soft Delete for Batch Statistics Consistency
 
 ### Goal
