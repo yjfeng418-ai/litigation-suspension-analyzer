@@ -209,6 +209,67 @@ Adjusted ECharts grid/legend/axis spacing in 3 chart configs:
 
 ---
 
+## 2026-05-24 - Bugfix: Court Name Extraction from Document Header
+
+### Goal
+
+Fix all court names being incorrectly extracted as "最高人民法院" due to legal citation references deep in the document text.
+
+### Root Cause
+
+`_extract_court_name()` searched the full document text. The first regex pattern matched "最高人民法院" from legal references (e.g., "最高人民法院关于适用《民事诉讼法》的解释"), overriding the actual ruling court at the document start.
+
+### Fix
+
+- Limited `_extract_court_name()` to search only the first 600 characters (document header area)
+- Reprioritized patterns: intermediate/basic courts first, "最高人民法院" last (rare case needed)
+- Re-ran backfill to re-extract court_name → court_region → court_level for all 45 records
+
+### Files Modified
+
+- `backend/services/field_extractor.py` — `_extract_court_name()`: header-only search
+- `backend/backfill_regions.py` — updated to re-extract all 3 fields from original_text
+
+### Tests / Checks
+
+- Region stats now show: 河北=3, 湖北=1, 广东=1, 山东=1, 上海=1 ✓
+- No more all-"最高人民法院" in region chart ✓
+- Frontend build: 0 errors ✓
+
+---
+
+## 2026-05-24 - Bugfix: Normalize Court Region Names
+
+### Goal
+
+Fix court_region using full province names ("北京市", "湖北省") and normalize to short names ("北京", "湖北") for cleaner regional statistics.
+
+### Completed
+
+- Updated `court_regions.json`: all 31 province `region` output values changed to short names
+  (e.g. "北京市"→"北京", "湖北省"→"湖北", "广西壮族自治区"→"广西")
+- "最高人民法院" and "解放军军事法院" preserved as-is
+- `region_aliases` output values updated to match
+- Matching keywords (keys) unchanged — no impact on court name recognition
+- Created `backfill_regions.py` to recalculate `CaseRecord.court_region` from existing `court_name`
+- DB backed up before backfill: `backups/data_before_region_backfill.db`
+- Backfill: 10 records updated, 28 unchanged
+
+### Files Created
+
+- `backend/backfill_regions.py`
+
+### Files Modified
+
+- `backend/services/data/court_regions.json`
+
+### Tests / Checks
+
+- 6 court name → short region tests: all PASS ✓
+- Frontend build: 0 errors ✓
+
+---
+
 ## 2026-05-24 - UI: Move Auxiliary Tag Chart Below Primary Reason Chart
 
 ### Goal

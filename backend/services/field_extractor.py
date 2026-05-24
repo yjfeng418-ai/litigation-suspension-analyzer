@@ -97,14 +97,23 @@ def extract_all_fields(text: str, file_name: str = "") -> dict[str, Any]:
 
 
 def _extract_court_name(text: str) -> str | None:
+    # Only search in the document header area (first 600 chars).
+    # The real court name is always near the top of the document;
+    # "最高人民法院" references in legal citations appear much later.
+    header = text[:600]
+
     patterns = [
-        r"(最高人民法院[^\n，。；]*?)",
-        r"([^\n，。；]{0,6}高级人民法院)",
         r"([^\n，。；]{2,20}中级人民法院)",
         r"([^\n，。；]{2,20}人民法院)",
+        r"([^\n，。；]{0,6}高级人民法院)",
+        r"(\S{2,20}知识产权法院)",
+        r"(\S{2,20}互联网法院)",
+        r"(\S{2,20}金融法院)",
+        r"(\S{2,20}海事法院)",
+        r"(最高人民法院)",
     ]
     for pat in patterns:
-        m = re.search(pat, text)
+        m = re.search(pat, header)
         if m:
             name = m.group(1).strip()
             if len(name) >= 4 and ("法院" in name):
