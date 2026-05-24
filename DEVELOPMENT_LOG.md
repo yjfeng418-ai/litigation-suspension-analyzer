@@ -190,6 +190,30 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Bugfix: Ignore Deleted Batches in Duplicate Detection
+
+### Goal
+
+Fix re-import of files from deleted batches being blocked as duplicates. The duplicate detection hash map included all Documents including those from soft-deleted batches and orphaned records.
+
+### Root Cause
+
+`all_hash_map` in `import_service.py` queried `Document.file_hash.isnot(None)` without joining Batch, including Documents from deleted batches.
+
+### Fix
+
+Added inner join `Document → Batch` and `filter(Batch.deleted_at.is_(None))` to the hash map query. Inner join also excludes orphaned Documents (where Batch was physically deleted before the soft-delete migration).
+
+### Files Modified
+
+- `backend/services/import_service.py` — +2 lines (join + filter)
+
+### Tests / Checks
+
+- Frontend build: 0 errors ✓
+
+---
+
 ## 2026-05-24 - Bugfix: Align Statistics Batch Filter with Active Batch List
 
 ### Goal

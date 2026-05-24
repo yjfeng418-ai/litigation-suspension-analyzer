@@ -42,7 +42,11 @@ def process_import(
 
     all_hash_map = {
         d.file_hash: d
-        for d in db.query(Document).filter(Document.file_hash.isnot(None)).all()
+        for d in db.query(Document)
+        .join(Batch, Document.batch_id == Batch.batch_id)
+        .filter(Document.file_hash.isnot(None))
+        .filter(Batch.deleted_at.is_(None))
+        .all()
     }
 
     expanded_files = []
