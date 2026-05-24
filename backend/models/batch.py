@@ -18,3 +18,4 @@ class Batch(Base):
     duplicate_count = Column(Integer, default=0)
     excluded_count = Column(Integer, default=0)
     notes = Column(Text)
+    deleted_at = Column(DateTime, nullable=True)

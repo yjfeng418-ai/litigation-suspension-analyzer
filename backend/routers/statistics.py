@@ -81,6 +81,13 @@ def overview(
     base = db.query(CaseRecord)
     base = _apply_filters(base, db, filters)
 
+    # Exclude orphaned records and soft-deleted batches
+    from models.document import Document
+    from models.batch import Batch
+    base = base.join(Document, CaseRecord.document_id == Document.document_id)\
+             .join(Batch, Document.batch_id == Batch.batch_id)\
+             .filter(Batch.deleted_at.is_(None))
+
     # Year stats
     year_rows = base.with_entities(CaseRecord.decision_year, func.count()).group_by(CaseRecord.decision_year).order_by(CaseRecord.decision_year).all()
     year_stats = [{"name": str(r[0]) if r[0] else "年份不明", "value": r[1]} for r in year_rows]

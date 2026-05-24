@@ -24,7 +24,7 @@ class CorrectionRequest(BaseModel):
 
 @router.get("/")
 def list_batches(db: Session = Depends(get_db)):
-    batches = db.query(Batch).order_by(Batch.imported_at.desc()).all()
+    batches = db.query(Batch).filter(Batch.deleted_at.is_(None)).order_by(Batch.imported_at.desc()).all()
     return batches
 
 
@@ -56,9 +56,10 @@ def create_batch(
 
 @router.delete("/{batch_id}")
 def delete_batch(batch_id: int, db: Session = Depends(get_db)):
+    from datetime import datetime as dt
     batch = db.query(Batch).filter(Batch.batch_id == batch_id).first()
     if batch:
-        db.delete(batch)
+        batch.deleted_at = dt.utcnow()
         db.commit()
     return {"deleted": True}
 

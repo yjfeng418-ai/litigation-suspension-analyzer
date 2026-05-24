@@ -190,6 +190,39 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Bugfix: Soft Delete for Batch Statistics Consistency
+
+### Goal
+
+Fix statistics dashboard showing data from deleted batches. Root cause: DELETE endpoint only removed the Batch row, leaving orphaned Documents/CaseRecords that statistics queries still included.
+
+### Solution
+
+Soft-delete + statistics exclude approach:
+- Added `deleted_at` column to Batch model (nullable DateTime, idempotent migration)
+- DELETE endpoint now sets `deleted_at` instead of physically deleting
+- Batch list defaults to `WHERE deleted_at IS NULL`
+- Statistics queries join Document → Batch and filter `Batch.deleted_at IS NULL`, also excludes orphaned records
+- Batch detail page shows "此批次已被删除" for deleted batches
+
+### Files Modified
+
+- `backend/models/batch.py` — added `deleted_at` column
+- `backend/main.py` — idempotent migration for existing DBs
+- `backend/routers/batches.py` — soft-delete + list filter
+- `backend/routers/statistics.py` — join Batch, exclude deleted/orphaned
+- `frontend/src/pages/BatchDetail.tsx` — deleted batch UI message
+
+### Tests / Checks
+
+- Soft-delete API: returns {deleted: True}, batch removed from list ✓
+- deleted_at timestamp set correctly ✓
+- Statistics integration: no error with join filter ✓
+- Frontend build: 0 errors ✓
+- DB backed up before migration ✓
+
+---
+
 ## 2026-05-24 - Bugfix: Batch List Bulk Delete
 
 ### Goal

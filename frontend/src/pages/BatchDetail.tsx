@@ -14,6 +14,7 @@ interface Batch {
   duplicate_count: number;
   excluded_count: number;
   notes: string;
+  deleted_at: string | null;
 }
 
 interface DocSummary {
@@ -68,6 +69,17 @@ export default function BatchDetail() {
   };
 
   if (!batch) return <p>加载中...</p>;
+
+  if (batch.deleted_at) {
+    return (
+      <div>
+        <h1>{batch.batch_name}</h1>
+        <p style={{ color: '#c00', fontWeight: 'bold' }}>此批次已被删除</p>
+        <p>删除时间: {new Date(batch.deleted_at).toLocaleString()}</p>
+        <Link to="/batches">返回批次列表</Link>
+      </div>
+    );
+  }
 
   const counts: Record<string, number> = { '未校对': 0, '已修改': 0, '存疑': 0, '排除': 0 };
   documents.forEach((d) => { counts[d.correction_status] = (counts[d.correction_status] || 0) + 1; });
