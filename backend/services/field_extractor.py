@@ -201,30 +201,101 @@ def _extract_document_type(text: str) -> str:
     return "其他/无法识别"
 
 
+_LEGAL_CONTEXT_PATTERNS = [
+    r"(?:民事诉讼法|刑事诉讼法|行政诉讼法|企业破产法|仲裁法|刑法|民法|宪法)",
+    r"第\s*[\d一二三四五六七八九十百零〇]+\s*条",
+    r"(?:修正|施行|公布|制定|修订|通过|发布)",
+    r"中华人民共和国",
+]
+
+
+def _near_legal_context(match_start: int, text: str, window: int = 80) -> bool:
+    """Check if a date match is near legal reference text (law name, article, etc.)."""
+    ctx_start = max(0, match_start - window)
+    ctx_end = min(len(text), match_start + window)
+    ctx = text[ctx_start:ctx_end]
+    for pat in _LEGAL_CONTEXT_PATTERNS:
+        if re.search(pat, ctx):
+            return True
+    return False
+
+
 def _extract_decision_date(text: str) -> datetime | None:
+    current_year = datetime.now().year
+    MIN_YEAR = 1990
+
     patterns = [
         (r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", "arabic"),
         (r"(\d{4})\s*[-/\.]\s*(\d{1,2})\s*[-/\.]\s*(\d{1,2})", "arabic"),
         (r"([零〇O一二三四五六七八九]{2,4})\s*年\s*([一二三四五六七八九十廿卅]{1,3})\s*月\s*([一二三四五六七八九十廿卅]{1,3})\s*日", "chinese"),
     ]
+
+    # Priority 1: dates near the end of the document (signature area)
+    # Prefer Chinese dates (二〇二三年) over Arabic (2022年) — ruling dates use Chinese format
+    tail = text[-600:] if len(text) > 600 else text
+    if "审判" in tail or "书记" in tail:
+        tail_matches = []
+        for pat, style in patterns:
+            for m in re.finditer(pat, tail):
+                y, m_val, d = _try_parse_date(m, style)
+                if y and MIN_YEAR <= y <= current_year and 1 <= m_val <= 12 and 1 <= d <= 31:
+                    # Chinese format = much higher score (near the document end = more likely the ruling date)
+                    score = m.start() + (1000 if style == "chinese" else 0)
+                    tail_matches.append((score, y, m_val, d))
+        if tail_matches:
+            tail_matches.sort(key=lambda x: x[0], reverse=True)
+            _, y, m_val, d = tail_matches[0]
+            return datetime(y, m_val, d)
+
+    # Priority 2: dates near explicit date-context keywords
+    context_keywords = [r"裁定日期", r"作出日期", r"裁判日期", r"日期"]
+    for kw in context_keywords:
+        m_ctx = re.search(kw, text)
+        if m_ctx:
+            ctx_start = max(0, m_ctx.start() - 100)
+            ctx_end = min(len(text), m_ctx.end() + 100)
+            ctx = text[ctx_start:ctx_end]
+            for pat, style in patterns:
+                for m in re.finditer(pat, ctx):
+                    y, m_val, d = _try_parse_date(m, style)
+                    if y and MIN_YEAR <= y <= current_year and 1 <= m_val <= 12 and 1 <= d <= 31:
+                        return datetime(y, m_val, d)
+
+    # Priority 3: full text scan with legal-context exclusion
+    candidates = []
     for pat, style in patterns:
-        m = re.search(pat, text)
-        if m:
-            try:
-                groups = m.groups()
-                if style == "arabic":
-                    y = int(groups[0])
-                    m_val = int(groups[1])
-                    d = int(groups[2])
-                else:
-                    y = _cn_year_to_int(groups[0])
-                    m_val = _cn_num_to_int(groups[1])
-                    d = _cn_num_to_int(groups[2])
-                if 1900 <= y <= 2099 and 1 <= m_val <= 12 and 1 <= d <= 31:
-                    return datetime(y, m_val, d)
-            except (ValueError, IndexError):
+        for m in re.finditer(pat, text):
+            y, m_val, d = _try_parse_date(m, style)
+            if not y:
                 continue
+            if not (MIN_YEAR <= y <= current_year and 1 <= m_val <= 12 and 1 <= d <= 31):
+                continue
+            near_legal = _near_legal_context(m.start(), text)
+            # Prefer dates later in the document; penalize legal-context proximity
+            score = m.start() - (1000 if near_legal else 0)
+            candidates.append((score, y, m_val, d))
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        _, y, m_val, d = candidates[0]
+        return datetime(y, m_val, d)
+
     return None
+
+
+def _try_parse_date(m, style: str) -> tuple[int | None, int, int]:
+    """Parse a regex match into (year, month, day). Returns (None,0,0) on failure."""
+    try:
+        groups = m.groups()
+        if style == "arabic":
+            return int(groups[0]), int(groups[1]), int(groups[2])
+        else:
+            y = _cn_year_to_int(groups[0])
+            m_val = _cn_num_to_int(groups[1])
+            d = _cn_num_to_int(groups[2])
+            return y, m_val, d
+    except (ValueError, IndexError, TypeError):
+        return None, 0, 0
 
 
 _CHINESE_NUMS = {

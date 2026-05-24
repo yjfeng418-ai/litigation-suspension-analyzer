@@ -190,6 +190,42 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Bugfix: Decision Date Extraction Accuracy
+
+### Goal
+
+Fix incorrect decision years in statistics caused by regex over-matching legal reference years.
+
+### Root Cause
+
+The Chinese date regex matched any "XXXX年X月X日" pattern, including years from legal references (e.g., "1991年民事诉讼法第136条").
+
+### Fix
+
+Rewrote `_extract_decision_date()` with 3-tier priority:
+1. **Priority 1**: Signature area (last 600 chars near 审判长/书记员) — Chinese dates preferred over Arabic
+2. **Priority 2**: Context keywords (裁定日期/作出日期/裁判日期)
+3. **Priority 3**: Full text scan with legal-context exclusion (exclude dates near law names, article numbers, amendment years)
+
+Added `_near_legal_context()` to detect proximity to legal terms.
+Added `_try_parse_date()` helper for cleaner parsing.
+Year range validation: 1990 ≤ year ≤ current year.
+
+### Files Modified
+
+- `backend/services/field_extractor.py` — `_extract_decision_date()` rewritten
+
+### Tests / Checks
+
+- Test 1: legal ref years excluded, ruling date 2024 extracted ✓
+- Test 2: only legal refs → None ✓
+- Test 3: Arabic date with context keyword → 2023 ✓
+- Test 4: multiple dates, signature Chinese date preferred → 2023 ✓
+- Test 5: Chinese date near 审判长/书记员 → 2021 ✓
+- Frontend build: 0 errors ✓
+
+---
+
 ## 2026-05-24 - Bugfix: Ignore Deleted Batches in Duplicate Detection
 
 ### Goal
