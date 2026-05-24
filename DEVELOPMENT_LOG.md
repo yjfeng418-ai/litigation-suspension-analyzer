@@ -190,6 +190,28 @@ Build the statistics dashboard with global filters, 10 preset charts, and a cust
 - **No chart PNG export**: Planned for Phase 7 (Export). Current phase records as known limitation.
 - **Drill-down as separate charts**: Accepted for MVP. Interactive click-to-drill deferred to UI enhancement phase.
 
+## 2026-05-24 - Bugfix: Batch List Bulk Delete
+
+### Goal
+
+Add multi-select and bulk delete to batch management page.
+
+### Completed
+
+- Added checkbox column with per-row selection
+- Added "select all / deselect all" header checkbox
+- Added "删除选中批次 (N)" button, disabled when none selected
+- Confirmation dialog shows batch count before deletion
+- Calls existing `DELETE /api/batches/{id}` API per selected batch
+- Refreshes list after deletion; shows error count if any fail
+- No backend changes needed
+
+### Files Modified
+
+- `frontend/src/pages/BatchList.tsx`
+
+---
+
 ## Current Stable Version
 
 - **Tag**: `v0.1.0-mvp`
