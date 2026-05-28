@@ -246,6 +246,57 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-28 - Feat: Legal Basis Confirmed-Only Statistics (Phase 3)
+
+### Goal
+
+Only confirmed legal bases enter formal statistics; pending items excluded with visible reminder.
+
+### Completed
+
+- Backend: legal-basis endpoint filters by `review_status = 'confirmed'` for stats
+- Backend: returns `pending_count` (review_status != confirmed, respects all existing filters)
+- Frontend: shows "X 条待校对" yellow badge next to chart title
+- Frontend: empty state message when no confirmed items exist
+- Frontend: "暂无已确认法律依据。当前存在 X 条待校对..."
+
+### Files Modified
+
+- `backend/routers/statistics.py` — confirmed filter + pending_count
+- `frontend/src/pages/Dashboard.tsx` — pending badge + empty state
+
+### Tests / Checks
+
+- pending_count=620, by_citation=0 (confirmed) ✓
+- Empty state message displayed when 0 confirmed ✓
+- Build: 0 errors ✓
+
+---
+
+## 2026-05-28 - Feat: Legal Basis Correction UI (Phase 2)
+
+### Goal
+
+Add inline editing, confirming, and deleting of legal bases on the document detail page.
+
+### Completed
+
+- Replaced read-only legal basis display with editable cards
+- Edit mode: law_name, article, item, type dropdown → Save/Cancel
+- Mark as confirmed (PATCH /confirm) button
+- Delete with confirmation dialog
+- Add new legal basis form (POST)
+- Pending count indicator (yellow highlight + "N 条待校对")
+- Confirmed badge (green "已确认")
+- Source text preview with truncation
+- full_citation auto-generated from law_name + article + item
+
+### Files Modified
+
+- `frontend/src/pages/DocumentDetail.tsx`
+
+---
+
 ## 2026-05-28 - Feat: Legal Basis Correction Backend API (Phase 1)
 
 ### Goal

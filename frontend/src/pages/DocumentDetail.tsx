@@ -33,6 +33,9 @@ interface LegalBasis {
   is_within_153_system: boolean | null;
   outside_153_basis_type: string | null;
   law_version: string | null;
+  legal_basis_type: string | null;
+  review_status: string | null;
+  confidence_score: number | null;
 }
 
 interface SuspensionReason {
@@ -169,6 +172,65 @@ export default function DocumentDetail() {
   };
 
   const [statusChange, setStatusChange] = useState('');
+
+  // Legal basis editing
+  const [editingLbId, setEditingLbId] = useState<number | null>(null);
+  const [lbForm, setLbForm] = useState<Record<string, string>>({});
+  const [showNewLb, setShowNewLb] = useState(false);
+  const [lbMsg, setLbMsg] = useState('');
+
+  const startEditLb = (lb: LegalBasis) => {
+    setEditingLbId(lb.legal_basis_id);
+    setLbForm({
+      original_law_name: lb.original_law_name || '',
+      original_article_number: lb.original_article_number || '',
+      original_item_number: lb.original_item_number || '',
+      legal_basis_type: lb.legal_basis_type || 'unknown',
+    });
+    setLbMsg('');
+  };
+
+  const cancelEditLb = () => {
+    setEditingLbId(null);
+    setLbForm({});
+    setShowNewLb(false);
+    setLbMsg('');
+  };
+
+  const saveEditLb = async (legalBasisId: number) => {
+    setLbMsg('');
+    try {
+      await api.put(`/batches/legal-bases/${legalBasisId}`, { ...lbForm, review_status: 'confirmed' });
+      cancelEditLb();
+      fetchData();
+    } catch { setLbMsg('保存失败'); }
+  };
+
+  const handleConfirmLb = async (legalBasisId: number) => {
+    try {
+      await api.patch(`/batches/legal-bases/${legalBasisId}/confirm`);
+      fetchData();
+    } catch { setLbMsg('确认失败'); }
+  };
+
+  const handleDeleteLb = async (lb: LegalBasis) => {
+    const desc = lb.original_law_name ? `${lb.original_law_name} 第${lb.original_article_number || '?'}条` : `第${lb.original_article_number || '?'}条`;
+    if (!confirm(`确定删除"${desc}"？`)) return;
+    try {
+      await api.delete(`/batches/legal-bases/${lb.legal_basis_id}`);
+      fetchData();
+    } catch { setLbMsg('删除失败'); }
+  };
+
+  const handleCreateLb = async () => {
+    if (!id) return;
+    setLbMsg('');
+    try {
+      await api.post(`/batches/documents/${id}/legal-bases`, { ...lbForm, review_status: 'confirmed' });
+      cancelEditLb();
+      fetchData();
+    } catch { setLbMsg('新增失败'); }
+  };
 
   const handleStatusAction = async (newStatus: string) => {
     if (!id) return;
@@ -367,16 +429,109 @@ export default function DocumentDetail() {
             </div>
           )}
 
-          {/* Legal Bases (read-only) */}
+          {/* Legal Bases (editable) */}
           <div style={{ marginTop: 10 }}>
-            <h3>法律依据 ({data.legal_bases.length})</h3>
-            {data.legal_bases.map((lb) => (
-              <div key={lb.legal_basis_id} style={{ border: '1px solid #ddd', padding: 8, marginBottom: 4, fontSize: '0.9em' }}>
-                第{lb.original_article_number}条 {lb.original_item_number ? `第${lb.original_item_number}项` : ''}
-                {lb.is_within_153_system ? ' → 153条体系' : ` → ${lb.outside_153_basis_type || lb.normalized_law_category || '其他'}`}
-                {lb.law_version && ` (${lb.law_version})`}
+            {(() => {
+              const lbs = data.legal_bases;
+              const pending = lbs.filter(lb => lb.review_status !== 'confirmed' || !lb.original_law_name);
+              return (
+                <h3>法律依据 ({lbs.length})
+                  {pending.length > 0 && (
+                    <span style={{ color: '#e90', fontSize: '0.8em', marginLeft: 8 }}>
+                      {pending.length} 条待校对
+                    </span>
+                  )}
+                </h3>
+              );
+            })()}
+            {lbMsg && <p style={{ color: lbMsg.includes('失败') ? 'red' : 'green', fontSize: '0.85em', margin: '4px 0' }}>{lbMsg}</p>}
+            {data.legal_bases.map((lb) => {
+              const isEditing = editingLbId === lb.legal_basis_id;
+              const citation = lb.original_law_name
+                ? `《${lb.original_law_name}》第${lb.original_article_number || '?'}条${lb.original_item_number ? `第${lb.original_item_number}项` : ''}`
+                : `第${lb.original_article_number || '?'}条`;
+              const typeLabel = lb.legal_basis_type === 'law' ? '法律' : lb.legal_basis_type === 'judicial_interpretation' ? '司法解释' : lb.legal_basis_type === 'regulation' ? '行政法规' : '未识别';
+              const isPending = lb.review_status !== 'confirmed' || !lb.original_law_name;
+              return (
+                <div key={lb.legal_basis_id} style={{
+                  border: isPending ? '1px solid #e90' : '1px solid #ddd',
+                  padding: 8, marginBottom: 4, fontSize: '0.9em',
+                  background: isPending ? '#fffdf0' : '#fff',
+                }}>
+                  {isEditing ? (
+                    <div>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 4 }}>
+                        <input value={lbForm.original_law_name || ''} onChange={e => setLbForm({...lbForm, original_law_name: e.target.value})}
+                          placeholder="法律/司法解释名称" style={{ flex: 2, minWidth: 120, fontSize: '0.85em' }} />
+                        <input value={lbForm.original_article_number || ''} onChange={e => setLbForm({...lbForm, original_article_number: e.target.value})}
+                          placeholder="条号" style={{ width: 60, fontSize: '0.85em' }} />
+                        <input value={lbForm.original_item_number || ''} onChange={e => setLbForm({...lbForm, original_item_number: e.target.value})}
+                          placeholder="项号" style={{ width: 60, fontSize: '0.85em' }} />
+                        <select value={lbForm.legal_basis_type || 'unknown'} onChange={e => setLbForm({...lbForm, legal_basis_type: e.target.value})}
+                          style={{ fontSize: '0.85em' }}>
+                          <option value="law">法律</option>
+                          <option value="judicial_interpretation">司法解释</option>
+                          <option value="regulation">行政法规</option>
+                          <option value="unknown">未识别</option>
+                        </select>
+                      </div>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button onClick={() => saveEditLb(lb.legal_basis_id)} style={{ fontSize: '0.85em' }}>保存</button>
+                        <button onClick={cancelEditLb} style={{ fontSize: '0.85em' }}>取消</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 4 }}>
+                      <div style={{ flex: 1 }}>
+                        <div>
+                          <strong title={citation}>{citation.length > 60 ? citation.slice(0, 60) + '…' : citation}</strong>
+                          <span style={{ color: '#888', marginLeft: 6, fontSize: '0.85em' }}>[{typeLabel}]</span>
+                          {isPending && <span style={{ color: '#e90', marginLeft: 4, fontSize: '0.8em' }}>待校对</span>}
+                          {lb.review_status === 'confirmed' && <span style={{ color: '#4a4', marginLeft: 4, fontSize: '0.8em' }}>已确认</span>}
+                        </div>
+                        {lb.original_legal_text && (
+                          <div style={{ color: '#999', fontSize: '0.8em', marginTop: 2 }}>
+                            原文: {(lb.original_legal_text || '').length > 80 ? lb.original_legal_text!.slice(0, 80) + '…' : lb.original_legal_text}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
+                        <button onClick={() => startEditLb(lb)} style={{ fontSize: '0.8em', padding: '1px 6px' }}>编辑</button>
+                        {isPending && <button onClick={() => handleConfirmLb(lb.legal_basis_id)} style={{ fontSize: '0.8em', padding: '1px 6px', background: '#e8f5e9' }}>确认</button>}
+                        <button onClick={() => handleDeleteLb(lb)} style={{ fontSize: '0.8em', padding: '1px 6px', color: '#c00' }}>删除</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {showNewLb ? (
+              <div style={{ border: '1px dashed #4a4', padding: 8, marginBottom: 4, fontSize: '0.9em', background: '#f0faf0' }}>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 4 }}>
+                  <input value={lbForm.original_law_name || ''} onChange={e => setLbForm({...lbForm, original_law_name: e.target.value})}
+                    placeholder="法律/司法解释名称" style={{ flex: 2, minWidth: 120, fontSize: '0.85em' }} />
+                  <input value={lbForm.original_article_number || ''} onChange={e => setLbForm({...lbForm, original_article_number: e.target.value})}
+                    placeholder="条号" style={{ width: 60, fontSize: '0.85em' }} />
+                  <input value={lbForm.original_item_number || ''} onChange={e => setLbForm({...lbForm, original_item_number: e.target.value})}
+                    placeholder="项号" style={{ width: 60, fontSize: '0.85em' }} />
+                  <select value={lbForm.legal_basis_type || 'unknown'} onChange={e => setLbForm({...lbForm, legal_basis_type: e.target.value})}
+                    style={{ fontSize: '0.85em' }}>
+                    <option value="law">法律</option>
+                    <option value="judicial_interpretation">司法解释</option>
+                    <option value="regulation">行政法规</option>
+                    <option value="unknown">未识别</option>
+                  </select>
+                </div>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button onClick={handleCreateLb} style={{ fontSize: '0.85em', background: '#e8f5e9' }}>新增</button>
+                  <button onClick={cancelEditLb} style={{ fontSize: '0.85em' }}>取消</button>
+                </div>
               </div>
-            ))}
+            ) : (
+              <button onClick={() => { setShowNewLb(true); setLbForm({}); setLbMsg(''); }}
+                style={{ fontSize: '0.85em', marginTop: 4 }}>+ 新增法律依据</button>
+            )}
           </div>
 
           {/* Correction History */}

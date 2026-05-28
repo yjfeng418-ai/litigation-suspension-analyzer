@@ -44,6 +44,7 @@ interface LegalBasisItem {
 interface LegalBasisData {
   by_law_name: LegalBasisItem[];
   by_citation: LegalBasisItem[];
+  pending_count: number;
 }
 
 interface FilterValues {
@@ -316,47 +317,67 @@ export default function Dashboard() {
           <ChartBox option={barOption(data.region_stats, '地区文书数量')} height={350} deps={[data]} />
         </div>
 
-        {legalBasis && legalBasis.by_citation.length > 0 && (() => {
-          // Build unified display array — filter out items without law_name for chart
+        {legalBasis && (() => {
+          const pendingCount = legalBasis.pending_count || 0;
           const allItems = legalBasis.by_citation;
           const chartItems = allItems.filter(i => i.law_name && i.law_name.trim());
-          const displayForChart = lbShowAll ? chartItems : chartItems.slice(0, 20);
-          const titleSuffix = lbShowAll ? ` (全部 ${chartItems.length} 项)` : ` (Top 20 / 共 ${chartItems.length} 项)`;
-          const chartTitle = '法律依据统计——按法律/司法解释名称 + 条款' + titleSuffix;
-          // y labels: truncate long citations
-          const maxLabelLen = 45;
-          const yLabels = displayForChart.map(i => {
-            const c = i.citation || '';
-            return c.length > maxLabelLen ? c.slice(0, maxLabelLen) + '…' : c;
-          });
+          const isEmpty = chartItems.length === 0;
 
           return (
           <div style={{ border: '1px solid #ddd', padding: 8, gridColumn: '1 / -1' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, flexWrap: 'wrap', gap: 4 }}>
-              <h3 style={{ margin: 0 }}>法律依据统计</h3>
-              <label style={{ fontSize: '0.85em', display: 'flex', alignItems: 'center', gap: 4 }}>
-                <input type="checkbox" checked={lbShowAll} onChange={e => setLbShowAll(e.target.checked)} />
-                显示全部
-              </label>
+              <h3 style={{ margin: 0 }}>法律依据统计
+                {pendingCount > 0 && (
+                  <span style={{ color: '#e90', fontSize: '0.7em', marginLeft: 8, fontWeight: 'normal' }}>
+                    {pendingCount} 条待校对
+                  </span>
+                )}
+              </h3>
+              {!isEmpty && (
+                <label style={{ fontSize: '0.85em', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <input type="checkbox" checked={lbShowAll} onChange={e => setLbShowAll(e.target.checked)} />
+                  显示全部
+                </label>
+              )}
             </div>
-            <ChartBox option={{
-              title: { text: chartTitle, left: 'center', textStyle: { fontSize: 13 } },
-              tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: (p: any) => {
-                const item = p[0]?.data?.itemData as LegalBasisItem | undefined;
-                if (!item) return '';
-                return `${item.citation || item.name || ''}<br/>法律: ${item.law_name || '未识别'}<br/>条款: ${item.article || '-'}<br/>类型: ${item.type}<br/>涉及文书: ${item.document_count} (${(item.document_ratio*100).toFixed(1)}%)<br/>出现次数: ${item.occurrence_count} (${(item.occurrence_ratio*100).toFixed(1)}%)`;
-              }},
-              grid: { left: 10, right: 70, bottom: 30, top: 40, containLabel: true },
-              xAxis: { type: 'value', name: '出现次数' },
-              yAxis: { type: 'category', data: yLabels, axisLabel: { width: 320, overflow: 'truncate', fontSize: 10 } },
-              series: [{ type: 'bar', data: displayForChart.map(item => ({ value: item.occurrence_count, itemData: item })), barMaxWidth: 24,
-                label: { show: true, position: 'right', fontSize: 9, formatter: (p: any) => {
-                  const d = p.data as any;
-                  const r = d.itemData as LegalBasisItem;
-                  return r ? `${r.occurrence_count} (${(r.occurrence_ratio*100).toFixed(1)}%)` : '';
-                }}
-              }],
-            }} height={Math.max(400, displayForChart.length * 24 + 80)} deps={[legalBasis, lbShowAll]} />
+
+            {isEmpty ? (
+              <p style={{ color: '#e90', fontSize: '0.9em', padding: 16, textAlign: 'center' }}>
+                暂无已确认法律依据。
+                {pendingCount > 0 && <>当前存在 {pendingCount} 条待校对法律依据，请进入文书详情页完成校对后再查看正式统计。</>}
+                {pendingCount === 0 && <>当前筛选范围内未提取到法律依据。</>}
+              </p>
+            ) : (
+              <>
+            {(() => {
+              const displayForChart = lbShowAll ? chartItems : chartItems.slice(0, 20);
+              const titleSuffix = lbShowAll ? ` (全部 ${chartItems.length} 项)` : ` (Top 20 / 共 ${chartItems.length} 项)`;
+              const maxLabelLen = 45;
+              const yLabels = displayForChart.map(i => {
+                const c = i.citation || '';
+                return c.length > maxLabelLen ? c.slice(0, maxLabelLen) + '…' : c;
+              });
+              return (
+                <ChartBox option={{
+                  title: { text: '法律依据统计——按法律/司法解释名称 + 条款' + titleSuffix, left: 'center', textStyle: { fontSize: 13 } },
+                  tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: (p: any) => {
+                    const item = p[0]?.data?.itemData as LegalBasisItem | undefined;
+                    if (!item) return '';
+                    return `${item.citation || item.name || ''}<br/>法律: ${item.law_name || '未识别'}<br/>条款: ${item.article || '-'}<br/>类型: ${item.type}<br/>涉及文书: ${item.document_count} (${(item.document_ratio*100).toFixed(1)}%)<br/>出现次数: ${item.occurrence_count} (${(item.occurrence_ratio*100).toFixed(1)}%)`;
+                  }},
+                  grid: { left: 10, right: 70, bottom: 30, top: 40, containLabel: true },
+                  xAxis: { type: 'value', name: '出现次数' },
+                  yAxis: { type: 'category', data: yLabels, axisLabel: { width: 320, overflow: 'truncate', fontSize: 10 } },
+                  series: [{ type: 'bar', data: displayForChart.map(item => ({ value: item.occurrence_count, itemData: item })), barMaxWidth: 24,
+                    label: { show: true, position: 'right', fontSize: 9, formatter: (p: any) => {
+                      const d = p.data as any;
+                      const r = d.itemData as LegalBasisItem;
+                      return r ? `${r.occurrence_count} (${(r.occurrence_ratio*100).toFixed(1)}%)` : '';
+                    }}
+                  }],
+                }} height={Math.max(400, displayForChart.length * 24 + 80)} deps={[legalBasis, lbShowAll]} />
+              );
+            })()}
 
             <table style={{ fontSize: '0.82em', borderCollapse: 'collapse', marginTop: 8, width: '100%' }}>
               <thead>
@@ -390,6 +411,8 @@ export default function Dashboard() {
                 ))}
               </tbody>
             </table>
+              </>
+            )}
           </div>
         );
         })()}

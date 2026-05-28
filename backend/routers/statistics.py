@@ -263,11 +263,29 @@ def legal_basis_stats(
     elif correction_status:
         base = base.filter(CaseRecord.correction_status == correction_status)
 
-    total_occurrences = base.count()
-    total_docs = base.with_entities(func.count(func.distinct(CaseRecord.case_id))).scalar() or 1
+    # Count pending items for display
+    pending_base = db.query(LegalBasis)\
+        .join(CaseRecord, LegalBasis.case_id == CaseRecord.case_id)\
+        .join(DocLB, CaseRecord.document_id == DocLB.document_id)\
+        .join(BatLB, DocLB.batch_id == BatLB.batch_id)\
+        .filter(BatLB.deleted_at.is_(None))
+    if batch_ids:
+        ids = [int(x) for x in batch_ids.split(",") if x.strip()]
+        if ids:
+            pending_base = pending_base.filter(DocLB.batch_id.in_(ids))
+    if correction_status == "exclude_excluded":
+        pending_base = pending_base.filter(CaseRecord.correction_status != "排除")
+    pending_count = pending_base.filter(
+        (LegalBasis.review_status == None) | (LegalBasis.review_status != "confirmed")
+    ).count()
 
-    # By law name: deduplicated by document (same doc+law counts once)
-    law_rows = base.with_entities(
+    # Confirmed only for statistics
+    confirmed_base = base.filter(LegalBasis.review_status == "confirmed")
+    total_occurrences = confirmed_base.count()
+    total_docs = confirmed_base.with_entities(func.count(func.distinct(CaseRecord.case_id))).scalar() or 1
+
+    # By law name
+    law_rows = confirmed_base.with_entities(
         LegalBasis.original_law_name, LegalBasis.legal_basis_type,
         func.count(), func.count(func.distinct(CaseRecord.case_id))
     ).group_by(LegalBasis.original_law_name, LegalBasis.legal_basis_type)\
@@ -281,8 +299,8 @@ def legal_basis_stats(
         for r in law_rows
     ]
 
-    # By citation: deduplicated by document (same doc+article counts once)
-    cit_rows = base.with_entities(
+    # By citation
+    cit_rows = confirmed_base.with_entities(
         LegalBasis.original_law_name, LegalBasis.original_article_number,
         LegalBasis.legal_basis_type,
         func.count(), func.count(func.distinct(CaseRecord.case_id))
@@ -305,7 +323,7 @@ def legal_basis_stats(
             "document_ratio": round(r[4] / max(total_docs, 1), 4),
         })
 
-    return {"by_law_name": by_law_name, "by_citation": by_citation}
+    return {"by_law_name": by_law_name, "by_citation": by_citation, "pending_count": pending_count}
 
 
 @router.get("/filter-values")
