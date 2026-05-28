@@ -246,6 +246,30 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-29 - UI: Fix Legal Basis Chart Layout
+
+### Goal
+
+Fix chart overlapping with table when legal basis items are few, and chart bleeding into custom stats section.
+
+### Root Cause
+
+ECharts `grid.left: 10` was too small for 320px-wide y-axis labels, causing chart overflow.
+
+### Fix
+
+- Min height: 400 → 460px, per-item: 24→40px, base: 80→100px
+- Table marginTop: 8→20px
+- Grid: bottom 30→40, top 40→50, right 70→80
+- yAxis label width: 320→350
+- Added xAxis margin
+
+### Files Modified
+
+- `frontend/src/pages/Dashboard.tsx`
+
+---
+
 ## 2026-05-29 - Bugfix: Normalize Legal Basis Names for Citation Statistics
 
 ### Goal

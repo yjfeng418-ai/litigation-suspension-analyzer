@@ -122,7 +122,7 @@ function ChartBox({ option, height = 320, deps = [], title = '' }: { option: any
 
   return (
     <div>
-      <div ref={ref} style={{ width: '100%', height }} />
+      <div ref={ref} style={{ width: '100%', height, overflow: 'hidden' }} />
       <button onClick={handleExportPNG} style={{ fontSize: '0.8em', marginTop: 2, padding: '1px 6px' }}>
         导出 PNG
       </button>
@@ -365,9 +365,9 @@ export default function Dashboard() {
                     if (!item) return '';
                     return `${item.citation || item.name || ''}<br/>法律: ${item.law_name || '未识别'}<br/>条款: ${item.article || '-'}<br/>类型: ${item.type}<br/>涉及文书: ${item.document_count} (${(item.document_ratio*100).toFixed(1)}%)<br/>出现次数: ${item.occurrence_count} (${(item.occurrence_ratio*100).toFixed(1)}%)`;
                   }},
-                  grid: { left: 10, right: 70, bottom: 30, top: 40, containLabel: true },
-                  xAxis: { type: 'value', name: '出现次数' },
-                  yAxis: { type: 'category', data: yLabels, axisLabel: { width: 320, overflow: 'truncate', fontSize: 10 } },
+                  grid: { left: 10, right: 80, bottom: 40, top: 50, containLabel: true },
+                  xAxis: { type: 'value', name: '出现次数', axisLabel: { margin: 8 } },
+                  yAxis: { type: 'category', data: yLabels, axisLabel: { width: 350, overflow: 'truncate', fontSize: 10 } },
                   series: [{ type: 'bar', data: displayForChart.map(item => ({ value: item.occurrence_count, itemData: item })), barMaxWidth: 24,
                     label: { show: true, position: 'right', fontSize: 9, formatter: (p: any) => {
                       const d = p.data as any;
@@ -375,11 +375,11 @@ export default function Dashboard() {
                       return r ? `${r.occurrence_count} (${(r.occurrence_ratio*100).toFixed(1)}%)` : '';
                     }}
                   }],
-                }} height={Math.max(400, displayForChart.length * 24 + 80)} deps={[legalBasis, lbShowAll]} />
+                }} height={Math.max(460, displayForChart.length * 40 + 100)} deps={[legalBasis, lbShowAll]} />
               );
             })()}
 
-            <table style={{ fontSize: '0.82em', borderCollapse: 'collapse', marginTop: 8, width: '100%' }}>
+            <table style={{ fontSize: '0.82em', borderCollapse: 'collapse', marginTop: 20, width: '100%' }}>
               <thead>
                 <tr style={{ background: '#f0f0f0' }}>
                   <th style={{ border: '1px solid #ddd', padding: '3px 6px', textAlign: 'left' }}>法律名称 + 条款</th>
