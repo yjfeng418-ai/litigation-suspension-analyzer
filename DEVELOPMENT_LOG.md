@@ -246,6 +246,35 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-29 - Bugfix: Parse Spaced Chinese Article Numbers
+
+### Goal
+
+Fix extraction failure when OCR inserts spaces in Chinese numerals (e.g. "第一百五十 三条").
+
+### Root Cause
+
+Regex `第\s*([\d一二三...]+)\s*条` stops at the space, capturing "一百五十" instead of "一百五十三", then fails to match "条" after the orphaned "三".
+
+### Fix
+
+Added pre-processing step in `_extract_legal_basis`:
+```python
+search_text = re.sub(r'(?<=[一二三...\d])\s+(?=[一二三...\d])', '', search_text)
+```
+Removes spaces between Chinese/Arabic numeral characters before extraction.
+
+### Files Modified
+
+- `backend/services/field_extractor.py` — +1 line of regex
+
+### Tests / Checks
+
+- "第一百五十 三条...第一百五十七条" → 153条6项 + 157条6项 (both with law name) ✓
+- Build: 0 errors ✓
+
+---
+
 ## 2026-05-29 - UI: Fix Legal Basis Chart Layout
 
 ### Goal

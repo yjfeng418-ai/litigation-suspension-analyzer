@@ -583,6 +583,12 @@ def _extract_legal_basis(text: str) -> list[dict]:
     if not search_text:
         return results  # No clear judgment basis — return empty, do not fallback to full text
 
+    # Normalize OCR spaces within Chinese numeral sequences (e.g. "第一百五十 三条" → "第一百五十三条")
+    search_text = re.sub(
+        r'(?<=[一二三四五六七八九十百零〇\d])\s+(?=[一二三四五六七八九十百零〇\d])',
+        '', search_text
+    )
+
     # Extract judicial interpretation names from search region
     ji_names = set()
     ji_src = search_text.replace('\n', ' ').replace('\r', ' ')
