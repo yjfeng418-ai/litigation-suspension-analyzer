@@ -91,6 +91,7 @@ function useChart(option: any, deps: any[] = []) {
       chartRef.current = echarts.init(ref.current);
     }
     chartRef.current.setOption(option, true);
+    setTimeout(() => chartRef.current?.resize(), 0);
   }, deps);
 
   useEffect(() => {
@@ -321,6 +322,7 @@ export default function Dashboard() {
           const pendingCount = legalBasis.pending_count || 0;
           const allItems = legalBasis.by_citation;
           const chartItems = allItems.filter(i => i.law_name && i.law_name.trim());
+          const displayForChart = lbShowAll ? chartItems : chartItems.slice(0, 20);
           const isEmpty = chartItems.length === 0;
 
           return (
@@ -350,7 +352,6 @@ export default function Dashboard() {
             ) : (
               <>
             {(() => {
-              const displayForChart = lbShowAll ? chartItems : chartItems.slice(0, 20);
               const titleSuffix = lbShowAll ? ` (全部 ${chartItems.length} 项)` : ` (Top 20 / 共 ${chartItems.length} 项)`;
               const maxLabelLen = 45;
               const yLabels = displayForChart.map(i => {
@@ -392,7 +393,7 @@ export default function Dashboard() {
                 </tr>
               </thead>
               <tbody>
-                {(lbShowAll ? allItems : allItems.slice(0, 20)).map((item, i) => (
+                {displayForChart.map((item, i) => (
                   <tr key={i} style={{ background: !item.law_name ? '#fff8e1' : undefined }}>
                     <td style={{ border: '1px solid #eee', padding: '3px 6px', maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                       title={(item.citation || '') + (item.law_name ? '' : ' [待人工校对]')}>

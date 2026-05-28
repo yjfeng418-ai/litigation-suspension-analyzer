@@ -246,6 +246,28 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-29 - Bugfix: Sync Legal Basis Chart and Table Data + ECharts Resize
+
+### Goal
+
+Fix chart showing fewer items than table, and chart not rendering correctly on initial load.
+
+### Root Cause
+
+1. Chart used `chartItems` (filtered by law_name), table used `allItems` (unfiltered) — different data sources
+2. ECharts initialized before CSS grid container had final dimensions; only F12 resize fixed it
+
+### Fix
+
+1. Unified both chart and table to use the same `displayForChart` array
+2. Added `setTimeout(() => resize(), 0)` after `setOption` for initial layout correction
+
+### Files Modified
+
+- `frontend/src/pages/Dashboard.tsx`
+
+---
+
 ## 2026-05-29 - Bugfix: Parse Spaced Chinese Article Numbers
 
 ### Goal
