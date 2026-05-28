@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -11,6 +13,25 @@ from models.tag import Tag
 from models.legal_basis import LegalBasis
 
 router = APIRouter(prefix="/api/statistics", tags=["statistics"])
+
+
+def normalize_law_name(name: str | None) -> str:
+    """Normalize OCR artifacts in law names: remove all whitespace, unify brackets."""
+    if not name:
+        return ""
+    n = name.strip()
+    # Remove all whitespace (spaces, newlines, tabs, full-width spaces)
+    n = re.sub(r'[\s　]+', '', n)
+    # Unify angle brackets: < > ＜ ＞ → 〈 〉
+    n = n.replace('<', '〈').replace('>', '〉')
+    n = n.replace('＜', '〈').replace('＞', '〉')
+    # Remove outer 《》 for normalization (so 《X》 and X normalize the same)
+    n = re.sub(r'^《', '', n)
+    n = re.sub(r'》$', '', n)
+    # Clean double brackets
+    n = re.sub(r'[〈《]{2,}', '〈', n)
+    n = re.sub(r'[〉》]{2,}', '〉', n)
+    return n.strip()
 
 
 def _apply_filters(query, db: Session, filters: dict):
@@ -309,28 +330,46 @@ def legal_basis_stats(
         for r in law_rows
     ]
 
-    # By citation
-    cit_rows = confirmed_base.with_entities(
+    # By citation: fetch all confirmed rows, normalize in Python, aggregate by (norm_law, art)
+    raw_rows = confirmed_base.with_entities(
         LegalBasis.original_law_name, LegalBasis.original_article_number,
-        LegalBasis.legal_basis_type,
-        func.count(), func.count(func.distinct(CaseRecord.case_id))
-    ).group_by(LegalBasis.original_law_name, LegalBasis.original_article_number, LegalBasis.legal_basis_type)\
-     .order_by(func.count(func.distinct(CaseRecord.case_id)).desc()).all()
+        LegalBasis.legal_basis_type, CaseRecord.case_id
+    ).all()
+
+    from collections import defaultdict
+    cit_agg = defaultdict(lambda: {"occ": 0, "docs": set(), "best_type": "unknown", "best_raw": ""})
+
+    for row in raw_rows:
+        raw_law = row[0] or ""
+        art = row[1] or ""
+        norm_law = normalize_law_name(raw_law)
+        norm_key = f"{norm_law}|{art}"
+        entry = cit_agg[norm_key]
+        entry["occ"] += 1
+        entry["docs"].add(row[3])  # case_id
+        if not entry["best_raw"] or len(raw_law) < len(entry["best_raw"]):
+            entry["best_raw"] = raw_law
+        if row[2] and row[2] != "unknown":
+            entry["best_type"] = row[2]
+
+    sorted_cits = sorted(cit_agg.items(), key=lambda x: len(x[1]["docs"]), reverse=True)
 
     by_citation = []
-    for r in cit_rows:
-        law = r[0] or ""
-        art = r[1] or ""
-        citation = f"《{law}》第{art}条" if law and art else (f"第{art}条" if art else law)
+    for norm_key, entry in sorted_cits:
+        nlaw, art = norm_key.split("|", 1)
+        display_law = normalize_law_name(entry["best_raw"])
+        doc_cnt = len(entry["docs"])
+        occ = entry["occ"]
+        citation = f"《{display_law}》第{art}条" if display_law and art else (f"第{art}条" if art else display_law)
         by_citation.append({
             "citation": citation,
-            "law_name": law,
+            "law_name": display_law,
             "article": art,
-            "type": r[2] or "unknown",
-            "occurrence_count": r[3],
-            "document_count": r[4],
-            "occurrence_ratio": round(r[3] / max(total_occurrences, 1), 4),
-            "document_ratio": round(r[4] / max(total_docs, 1), 4),
+            "type": entry["best_type"],
+            "occurrence_count": occ,
+            "document_count": doc_cnt,
+            "occurrence_ratio": round(occ / max(total_occurrences, 1), 4),
+            "document_ratio": round(doc_cnt / max(total_docs, 1), 4),
         })
 
     return {"by_law_name": by_law_name, "by_citation": by_citation, "pending_count": pending_count}

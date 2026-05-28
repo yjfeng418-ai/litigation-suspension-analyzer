@@ -246,6 +246,35 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-29 - Bugfix: Normalize Legal Basis Names for Citation Statistics
+
+### Goal
+
+Fix duplicate citation entries caused by OCR spaces, newlines, and bracket variations in law names.
+
+### Root Cause
+
+`by_citation` GROUP BY used raw `original_law_name` + `legal_basis_type` as key. OCR artifacts (spaces in PDF extraction) created multiple variants of the same law name, each becoming a separate group.
+
+### Fix
+
+- Added `normalize_law_name()`: strips all whitespace, unifies `<`/`〈` brackets, removes outer `《》`
+- Changed GROUP BY to Python-side aggregation by `(normalized_law_name, article_number)` — removes `legal_basis_type` from grouping key
+- Per-row query + in-memory dedup: simpler, no complex subqueries
+- No DB changes, no backfill needed
+
+### Files Modified
+
+- `backend/routers/statistics.py` — +normalize_law_name, +Python aggregation
+
+### Tests / Checks
+
+- 民事诉讼法第157条: 46 docs (merged from all OCR variants) ✓
+- No more duplicate citations from spaces ✓
+- Build: 0 errors ✓
+
+---
+
 ## 2026-05-29 - Feat: Auto-Confirm Complete Legal Basis
 
 ### Goal
