@@ -252,6 +252,9 @@ def get_document_detail(document_id: int, db: Session = Depends(get_db)):
                 "is_within_153_system": lb.is_within_153_system,
                 "outside_153_basis_type": lb.outside_153_basis_type,
                 "law_version": lb.law_version,
+                "legal_basis_type": lb.legal_basis_type,
+                "review_status": lb.review_status,
+                "confidence_score": lb.confidence_score,
             }
             for lb in legal_bases
         ],

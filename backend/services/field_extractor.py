@@ -511,38 +511,85 @@ def _scan_continuations(text: str, start_pos: int, law_name: str,
     return results
 
 
+def _find_judgment_basis_region(text: str) -> str:
+    """Extract the final judgment basis section where court cites applicable laws.
+    Anchors on the LAST '裁定如下/判决如下' to avoid first-instance quoted rulings."""
+    if not text:
+        return ""
+
+    # Find the LAST occurrence of 裁定如下/判决如下
+    last_ruling = -1
+    ruling_match = None
+    for m in re.finditer(r"(?:裁定如下|判决如下)", text):
+        last_ruling = m.start()
+        ruling_match = m
+
+    if ruling_match is None:
+        # No ruling found — fall back to single-sentence extraction
+        for kw in ["依照", "依据", "根据"]:
+            idx = text.rfind(kw)
+            if idx >= 0:
+                end_idx = text.find("。", idx)
+                if end_idx < 0:
+                    end_idx = len(text)
+                snippet = text[idx:end_idx]
+                if "之规定" in snippet:
+                    return snippet
+        return ""
+
+    # Search backward from the last ruling to find nearest keyword.
+    # Use regex to tolerate OCR/PDF whitespace (e.g. "依\n照").
+    # Priority: 依\s*照 > 依\s*据 > 根\s*据
+    before_ruling = text[:last_ruling]
+    kw_patterns = [
+        (r"依\s*照", "依照"),
+        (r"依\s*据", "依据"),
+        (r"根\s*据", "根据"),
+    ]
+    for pat, _name in kw_patterns:
+        last_match = None
+        for m in re.finditer(pat, before_ruling):
+            last_match = m
+        if last_match:
+            return text[last_match.start():ruling_match.end()]
+
+    # Fallback: 综上/据此/为此 before last ruling
+    for phrase in ["综上", "据此", "为此"]:
+        idx = before_ruling.rfind(phrase)
+        if idx >= 0:
+            return text[idx:ruling_match.end()]
+
+    return ""
+
+
 def _extract_legal_basis(text: str) -> list[dict]:
     results = []
     seen = set()
 
-    # Extract judicial interpretation names using collapsed-whitespace text (PDF line breaks)
+    # Restrict to judgment basis region
+    search_text = _find_judgment_basis_region(text)
+    if not search_text:
+        return results  # No clear judgment basis — return empty, do not fallback to full text
+
+    # Extract judicial interpretation names from search region
     ji_names = set()
-    ji_src = text.replace('\n', ' ').replace('\r', ' ')
+    ji_src = search_text.replace('\n', ' ').replace('\r', ' ')
     ji_endings = r"(?:的解释|的规定|批复|决定|意见|通知|会议纪要|工作座谈会纪要)"
-    # With 书名号: 《最高人民法院关于...的解释》
     for m in re.finditer(r"《(最高人民法院关于[^》]{4,200}?" + ji_endings + r")》", ji_src):
         name = m.group(1).strip()
         if len(name) >= 10:
             ji_names.add(name)
-    # Without 书名号
     for m in re.finditer(r"(最高人民法院关于[^，。；]{4,200}?" + ji_endings + r")", ji_src):
         name = m.group(1).strip()
         if len(name) >= 10:
             ji_names.add(name)
-    # Fallback: catch names that may have 书名号 embedded
-    if not ji_names:
-        for m in re.finditer(r"(最高人民法院关于[^，。；]{4,250})", ji_src):
-            name = m.group(1).strip()
-            if any(kw in name for kw in ["解释", "规定", "批复", "决定", "意见"]):
-                if len(name) >= 12:
-                    ji_names.add(name)
 
-    # Pattern 1: "依照/依据/根据...《法律》第X条"  (with broader context)
+    # Pattern 1: "依照/依据/根据...《法律》第X条"
     law_contexts = [
         r"(?:依照|依据|根据|综上.*?依照|综上.*?依据)[^。；\n]{0,150}?(?:《([^》]+)》)?\s*(?:第\s*([\d一二三四五六七八九十百零〇]+)\s*条)?(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*",
     ]
     for pat in law_contexts:
-        for m in re.finditer(pat, text):
+        for m in re.finditer(pat, search_text):
             law_name = m.group(1) or ""
             article = _parse_article_number(m.group(2) or "")
             item = _parse_article_number(m.group(3) or "") if m.group(3) else None
@@ -553,7 +600,7 @@ def _extract_legal_basis(text: str) -> list[dict]:
                 resolved_name = law_name.strip()
                 if not resolved_name:
                     for ji in ji_names:
-                        if ji in text[max(0, m.start()-200):m.end()+50]:
+                        if ji in search_text[max(0, m.start()-200):m.end()+50]:
                             resolved_name = ji
                             break
                 basis = {
@@ -568,13 +615,13 @@ def _extract_legal_basis(text: str) -> list[dict]:
 
                 # Scan for continuation articles: same law, connected by 、/，/；/和/及
                 if resolved_name:
-                    cont_results = _scan_continuations(text, m.end(), resolved_name,
+                    cont_results = _scan_continuations(search_text, m.end(), resolved_name,
                                                        resolved_name in ji_names, seen)
                     results.extend(cont_results)
 
     # Pattern 2: Standalone "第X条" — prefer direct 《》 match, fall back to nearby ji_name
     region_pat = r"(?:《([^》]+)》)?\s*第\s*([\d一二三四五六七八九十百零〇]+)\s*条(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*"
-    for m in re.finditer(region_pat, text):
+    for m in re.finditer(region_pat, search_text):
         law_name = m.group(1) or ""
         article = _parse_article_number(m.group(2))
         item = _parse_article_number(m.group(3) or "") if m.group(3) else None
@@ -585,7 +632,7 @@ def _extract_legal_basis(text: str) -> list[dict]:
             # Only link to ji_name if no direct 《》 match AND the ji is very close (within 80 chars)
             if not resolved_name:
                 for ji in ji_names:
-                    ctx = text[max(0, m.start()-80):m.end()+30]
+                    ctx = search_text[max(0, m.start()-80):m.end()+30]
                     if ji in ctx:
                         resolved_name = ji
                         break
@@ -600,7 +647,7 @@ def _extract_legal_basis(text: str) -> list[dict]:
             results.append(basis)
 
             if resolved_name:
-                cont_results = _scan_continuations(text, m.end(), resolved_name,
+                cont_results = _scan_continuations(search_text, m.end(), resolved_name,
                                                    resolved_name in ji_names, seen)
                 results.extend(cont_results)
 

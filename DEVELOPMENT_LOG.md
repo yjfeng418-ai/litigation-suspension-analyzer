@@ -246,6 +246,63 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-29 - Bugfix: Anchoring Extraction on Final Judgment Conclusion
+
+### Goal
+
+Fix extraction of first-instance quoted rulings in second-instance/appellate documents.
+
+### Root Cause
+
+Previous code used `text.rfind(kw)` to find the LAST 依照/依据/根据, then searched forward for the FIRST 裁定如下 in the tail. In documents quoting earlier rulings (e.g., "一审法院依照...该院裁定如下"), the matched pair could be from the quoted section, not the final court's ruling.
+
+### Fix
+
+Rewrote `_find_judgment_basis_region` to anchor on the LAST "裁定如下/判决如下" in the document, then search backward for the nearest "依照/依据/根据". This inherently skips earlier quoted rulings.
+
+Backfill: 170 cases, 317 re-extracted (slight drop from 326), 4 confirmed preserved.
+
+### Files Modified
+
+- `backend/services/field_extractor.py` — rewritten _find_judgment_basis_region
+
+---
+
+## 2026-05-28 - Bugfix: Restrict Legal Basis to Judgment Basis Region
+
+### Goal
+
+Stop extracting all law references from the full document; only extract from the final judgment basis section.
+
+### Root Cause
+
+`_extract_legal_basis()` searched the entire document text, matching law references in reasoning, party arguments, and background sections.
+
+### Fix
+
+Added `_find_judgment_basis_region()` with 4-tier priority:
+1. 综上/据此/为此 ... 裁定如下/判决如下
+2. Last 依照/依据/根据 ... 裁定如下/判决如下  
+3. 本院认为之后, last sentence with 依照/依据/根据...之规定
+4. Last sentence with 依照/依据/根据...之规定 anywhere
+
+No fallback to full text — returns empty if no region found.
+
+Backfill: 167 cases, 637 re-extracted (down from ~1021), 4 confirmed preserved.
+
+### Files Modified
+
+- `backend/services/field_extractor.py` — +_find_judgment_basis_region, restrict search
+
+### Tests / Checks
+
+- Test 1: reasoning ref excluded, final 153+157 correctly extracted ✓
+- Test 2: reasoning 破产法 excluded, final 153 only ✓
+- Test 3: both in final → both extracted ✓
+- Build: 0 errors ✓
+
+---
+
 ## 2026-05-28 - Bugfix: Clear Stale Pending Legal Basis on Re-extraction
 
 ### Goal
