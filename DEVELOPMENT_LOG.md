@@ -246,6 +246,52 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-24 - Feat: Legal Basis Extraction and Statistics API (Phase 1)
+
+### Goal
+
+Add legal basis extraction enhancement, classification, statistics API, and historical backfill.
+
+### Completed
+
+- Added `legal_basis_type` column to LegalBasis model (law/judicial_interpretation/regulation/unknown)
+- Added idempotent migration in main.py
+- Enhanced `_extract_legal_basis()`:
+  - Detects judicial interpretation names (最高人民法院关于……)
+  - Classifies legal_basis_type automatically
+  - Extended context window for 依照/依据/根据 patterns
+  - Links nearby law name to standalone article references
+  - No longer defaults unnamed references to 民诉法
+- Added `GET /api/statistics/legal-basis` endpoint:
+  - by_law_name: aggregated by law/interpretation name
+  - by_citation: aggregated by "law name + article"
+  - Supports batch_id and correction_status filters
+  - Excludes deleted/orphaned batches
+- Created `backfill_legal_basis.py`: re-extracted legal basis for all 63 cases
+- Backfill result: 63 cases processed, 390 legal bases extracted, 0 failures
+- DB backed up before migration: `backups/data_before_legal_basis.db`
+
+### Files Created
+
+- `backend/backfill_legal_basis.py`
+
+### Files Modified
+
+- `backend/models/legal_basis.py` — +legal_basis_type column
+- `backend/main.py` — idempotent migration
+- `backend/services/field_extractor.py` — enhanced _extract_legal_basis()
+- `backend/services/import_service.py` — write legal_basis_type
+- `backend/routers/statistics.py` — +legal-basis endpoint, +LegalBasis import
+
+### Tests / Checks
+
+- API 200 OK: by_law_name=3 entries, by_citation=3 entries ✓
+- judicial_interpretation type correctly classified ✓
+- Batch filter working ✓
+- Backfill: 63 cases, 390 legal bases, 0 failures ✓
+
+---
+
 ## 2026-05-24 - UI: Remove Duplicate Fixed Region×Reason Chart
 
 ### Goal

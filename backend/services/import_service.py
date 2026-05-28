@@ -135,6 +135,7 @@ def process_import(
                     current_equivalent_item=lb.get("current_equivalent_item"),
                     is_within_153_system=lb.get("is_within_153_system"),
                     outside_153_basis_type=lb.get("outside_153_basis_type"),
+                    legal_basis_type=lb.get("legal_basis_type", "unknown"),
                 )
                 db.add(legal)
 
@@ -244,6 +245,7 @@ def re_extract_document(document_id: int, db: Session) -> dict:
             current_equivalent_item=lb.get("current_equivalent_item"),
             is_within_153_system=lb.get("is_within_153_system"),
             outside_153_basis_type=lb.get("outside_153_basis_type"),
+            legal_basis_type=lb.get("legal_basis_type", "unknown"),
         )
         db.add(legal)
 

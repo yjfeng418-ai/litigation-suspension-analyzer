@@ -8,6 +8,7 @@ from models.document import Document
 from models.batch import Batch
 from models.suspension_reason import SuspensionReason
 from models.tag import Tag
+from models.legal_basis import LegalBasis
 
 router = APIRouter(prefix="/api/statistics", tags=["statistics"])
 
@@ -235,6 +236,69 @@ def custom_stats(body: dict, db: Session = Depends(get_db)):
     else:
         rows = base.with_entities(col1, func.count()).group_by(col1).all()
         return {"labels": [str(r[0] or "不明") for r in rows], "values": [r[1] for r in rows], "type": "single"}
+
+
+@router.get("/legal-basis")
+def legal_basis_stats(
+    batch_ids: str = "",
+    correction_status: str = "exclude_excluded",
+    db: Session = Depends(get_db),
+):
+    from models.document import Document as DocLB
+    from models.batch import Batch as BatLB
+
+    base = db.query(LegalBasis)\
+        .join(CaseRecord, LegalBasis.case_id == CaseRecord.case_id)\
+        .join(DocLB, CaseRecord.document_id == DocLB.document_id)\
+        .join(BatLB, DocLB.batch_id == BatLB.batch_id)\
+        .filter(BatLB.deleted_at.is_(None))
+
+    if batch_ids:
+        ids = [int(x) for x in batch_ids.split(",") if x.strip()]
+        if ids:
+            base = base.filter(DocLB.batch_id.in_(ids))
+
+    if correction_status == "exclude_excluded":
+        base = base.filter(CaseRecord.correction_status != "排除")
+    elif correction_status:
+        base = base.filter(CaseRecord.correction_status == correction_status)
+
+    # By law name
+    law_rows = base.with_entities(
+        LegalBasis.original_law_name, LegalBasis.legal_basis_type,
+        func.count(), func.count(func.distinct(CaseRecord.case_id))
+    ).group_by(LegalBasis.original_law_name, LegalBasis.legal_basis_type)\
+     .order_by(func.count().desc()).all()
+
+    by_law_name = [
+        {"name": r[0] or "未识别", "type": r[1] or "unknown",
+         "occurrence_count": r[2], "document_count": r[3]}
+        for r in law_rows
+    ]
+
+    # By citation (law name + article)
+    cit_rows = base.with_entities(
+        LegalBasis.original_law_name, LegalBasis.original_article_number,
+        LegalBasis.legal_basis_type,
+        func.count(), func.count(func.distinct(CaseRecord.case_id))
+    ).group_by(LegalBasis.original_law_name, LegalBasis.original_article_number, LegalBasis.legal_basis_type)\
+     .order_by(func.count().desc()).limit(50).all()
+
+    by_citation = []
+    for r in cit_rows:
+        law = r[0] or ""
+        art = r[1] or ""
+        citation = f"《{law}》第{art}条" if law and art else (f"第{art}条" if art else law)
+        by_citation.append({
+            "citation": citation,
+            "law_name": law,
+            "article": art,
+            "type": r[2] or "unknown",
+            "occurrence_count": r[3],
+            "document_count": r[4],
+        })
+
+    return {"by_law_name": by_law_name, "by_citation": by_citation}
 
 
 @router.get("/filter-values")

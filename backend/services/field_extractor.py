@@ -462,44 +462,82 @@ def _extract_application_subject(text: str) -> str:
     return "其他/不明"
 
 
+def _classify_law_type(law_name: str) -> str:
+    if not law_name:
+        return "unknown"
+    if "最高人民法院" in law_name or "最高法" in law_name:
+        return "judicial_interpretation"
+    if "国务院" in law_name or "部" in law_name or "条例" in law_name:
+        return "regulation"
+    if any(w in law_name for w in ["法", "法典", "诉讼法", "破产法", "仲裁法", "民法典"]):
+        return "law"
+    return "unknown"
+
+
 def _extract_legal_basis(text: str) -> list[dict]:
     results = []
     seen = set()
 
-    # Pattern 1: "依照/依据/根据...《法律》第X条第Y项"
-    law_pattern = r"(?:依照|依据|根据)[^，。；\n]{0,100}?(?:《([^》]+)》)?\s*(?:第\s*([\d一二三四五六七八九十百零〇]+)\s*条)?(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*"
-    for m in re.finditer(law_pattern, text):
-        law_name = m.group(1) or ""
-        article = _parse_article_number(m.group(2) or "")
-        item = _parse_article_number(m.group(3) or "") if m.group(3) else None
-        key = f"{law_name}:{article}:{item}"
-        if article and key not in seen:
-            seen.add(key)
-            basis = {
-                "original_law_name": law_name.strip() or "中华人民共和国民事诉讼法",
-                "original_article_number": article,
-                "original_item_number": item,
-                "original_legal_text": m.group(0).strip(),
-            }
-            basis.update(_normalize_article(law_name.strip(), article, item or ""))
-            results.append(basis)
+    # Extract judicial interpretation names: 《最高人民法院关于...》 or standalone 最高人民法院关于...
+    ji_pattern = r"《?(最高人民法院[^》\n]{4,80}?)》?"
+    ji_names = set()
+    for m in re.finditer(ji_pattern, text):
+        name = m.group(1).strip()
+        if len(name) >= 8:
+            ji_names.add(name)
 
-    # Pattern 2: Standalone "第X条" references anywhere in text
-    standalone = re.finditer(r"(?:《([^》]+)》)?\s*第\s*([\d一二三四五六七八九十百零〇]+)\s*条(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*", text)
-    for m in standalone:
+    # Pattern 1: "依照/依据/根据...《法律》第X条"  (with broader context)
+    law_contexts = [
+        r"(?:依照|依据|根据|综上.*?依照|综上.*?依据)[^。；\n]{0,150}?(?:《([^》]+)》)?\s*(?:第\s*([\d一二三四五六七八九十百零〇]+)\s*条)?(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*",
+    ]
+    for pat in law_contexts:
+        for m in re.finditer(pat, text):
+            law_name = m.group(1) or ""
+            article = _parse_article_number(m.group(2) or "")
+            item = _parse_article_number(m.group(3) or "") if m.group(3) else None
+            key = f"{law_name}:{article}:{item}"
+            if article and key not in seen:
+                seen.add(key)
+                # Try to match law name with nearby 最高人民法院 reference
+                resolved_name = law_name.strip()
+                if not resolved_name:
+                    for ji in ji_names:
+                        if ji in text[max(0, m.start()-200):m.end()+50]:
+                            resolved_name = ji
+                            break
+                basis = {
+                    "original_law_name": resolved_name or "",
+                    "original_article_number": article,
+                    "original_item_number": item,
+                    "original_legal_text": m.group(0).strip(),
+                    "legal_basis_type": _classify_law_type(resolved_name),
+                }
+                basis.update(_normalize_article(resolved_name, article, item or ""))
+                results.append(basis)
+
+    # Pattern 2: Standalone "第X条" with surrounding law name
+    region_pat = r"(?:《([^》]+)》)?\s*第\s*([\d一二三四五六七八九十百零〇]+)\s*条(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*"
+    for m in re.finditer(region_pat, text):
         law_name = m.group(1) or ""
         article = _parse_article_number(m.group(2))
         item = _parse_article_number(m.group(3) or "") if m.group(3) else None
         key = f"{law_name}:{article}:{item}"
         if article and key not in seen:
             seen.add(key)
+            resolved_name = law_name.strip()
+            if not resolved_name:
+                for ji in ji_names:
+                    if ji in text[max(0, m.start()-200):m.end()+50]:
+                        resolved_name = ji
+                        break
             basis = {
-                "original_law_name": law_name.strip() or "中华人民共和国民事诉讼法",
+                "original_law_name": resolved_name or "",
                 "original_article_number": article,
                 "original_item_number": item,
                 "original_legal_text": m.group(0).strip(),
+                "legal_basis_type": _classify_law_type(resolved_name),
             }
-            basis.update(_normalize_article(law_name.strip(), article, item or ""))
+            basis.update(_normalize_article(resolved_name, article, item or ""))
             results.append(basis)
 
     return results

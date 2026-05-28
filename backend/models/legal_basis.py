@@ -19,3 +19,4 @@ class LegalBasis(Base):
     current_equivalent_item = Column(String(50))
     is_within_153_system = Column(Boolean)
     outside_153_basis_type = Column(String(200))
+    legal_basis_type = Column(String(50), default="unknown")

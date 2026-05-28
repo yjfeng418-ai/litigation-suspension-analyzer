@@ -12,6 +12,11 @@ with engine.connect() as conn:
     if "deleted_at" not in cols:
         conn.exec_driver_sql("ALTER TABLE batches ADD COLUMN deleted_at DATETIME")
         conn.commit()
+with engine.connect() as conn:
+    lb_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info('legal_bases')")]
+    if "legal_basis_type" not in lb_cols:
+        conn.exec_driver_sql("ALTER TABLE legal_bases ADD COLUMN legal_basis_type VARCHAR(50) DEFAULT 'unknown'")
+        conn.commit()
 
 app = FastAPI(title="诉讼中止裁定书分析工具 API", version="0.1.0")
 
