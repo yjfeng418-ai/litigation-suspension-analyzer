@@ -336,6 +336,141 @@ def mark_all_documents(
     return {"updated": count, "status": status}
 
 
+# -- Legal Basis CRUD --
+
+def _build_full_citation(law_name: str, article: str, item: str) -> str:
+    if not law_name:
+        return f"第{article}条" if article else ""
+    prefix = f"《{law_name}》"
+    if article:
+        prefix += f"第{article}条"
+    if item:
+        prefix += f"第{item}项"
+    return prefix
+
+
+@router.put("/legal-bases/{legal_basis_id}")
+def update_legal_basis(legal_basis_id: int, body: dict, db: Session = Depends(get_db)):
+    lb = db.query(LegalBasis).filter(LegalBasis.legal_basis_id == legal_basis_id).first()
+    if not lb:
+        return {"error": "Legal basis not found"}
+
+    for field in ["original_law_name", "original_article_number", "original_item_number",
+                  "legal_basis_type", "original_legal_text", "review_status"]:
+        if field in body:
+            setattr(lb, field, body[field])
+
+    if "confidence_score" in body:
+        lb.confidence_score = body["confidence_score"]
+
+    # Auto-update law_version/normalized fields
+    if body.get("original_law_name") or body.get("original_article_number"):
+        norm = _normalize_article_simple(lb.original_law_name or "",
+                                         lb.original_article_number or "",
+                                         lb.original_item_number or "")
+        if "law_version" not in body:
+            lb.law_version = norm.get("law_version", lb.law_version)
+        if "normalized_law_category" not in body:
+            lb.normalized_law_category = norm.get("normalized_law_category", lb.normalized_law_category)
+        if "is_within_153_system" not in body:
+            lb.is_within_153_system = norm.get("is_within_153_system", lb.is_within_153_system)
+
+    db.commit()
+    db.refresh(lb)
+    return {
+        "legal_basis_id": lb.legal_basis_id,
+        "original_law_name": lb.original_law_name,
+        "original_article_number": lb.original_article_number,
+        "original_item_number": lb.original_item_number,
+        "legal_basis_type": lb.legal_basis_type,
+        "review_status": lb.review_status,
+        "confidence_score": lb.confidence_score,
+        "full_citation": _build_full_citation(lb.original_law_name or "",
+                                               lb.original_article_number or "",
+                                               lb.original_item_number or ""),
+    }
+
+
+@router.delete("/legal-bases/{legal_basis_id}")
+def delete_legal_basis(legal_basis_id: int, db: Session = Depends(get_db)):
+    lb = db.query(LegalBasis).filter(LegalBasis.legal_basis_id == legal_basis_id).first()
+    if not lb:
+        return {"error": "Legal basis not found"}
+    db.delete(lb)
+    db.commit()
+    return {"deleted": True, "legal_basis_id": legal_basis_id}
+
+
+@router.post("/documents/{document_id}/legal-bases")
+def create_legal_basis(document_id: int, body: dict, db: Session = Depends(get_db)):
+    case = db.query(CaseRecord).filter(CaseRecord.document_id == document_id).first()
+    if not case:
+        return {"error": "Case record not found for this document"}
+
+    lb = LegalBasis(
+        case_id=case.case_id,
+        original_law_name=body.get("original_law_name", ""),
+        original_article_number=body.get("original_article_number"),
+        original_item_number=body.get("original_item_number"),
+        legal_basis_type=body.get("legal_basis_type", "unknown"),
+        original_legal_text=body.get("original_legal_text", ""),
+        review_status=body.get("review_status", "confirmed"),
+        confidence_score=body.get("confidence_score", 1.0),
+        decision_year=case.decision_year,
+    )
+    norm = _normalize_article_simple(body.get("original_law_name", ""),
+                                      body.get("original_article_number") or "",
+                                      body.get("original_item_number") or "")
+    lb.law_version = norm.get("law_version")
+    lb.normalized_law_category = norm.get("normalized_law_category")
+    lb.is_within_153_system = norm.get("is_within_153_system")
+    db.add(lb)
+    db.commit()
+    db.refresh(lb)
+    return {
+        "legal_basis_id": lb.legal_basis_id,
+        "full_citation": _build_full_citation(lb.original_law_name or "",
+                                               lb.original_article_number or "",
+                                               lb.original_item_number or ""),
+        "review_status": lb.review_status,
+    }
+
+
+@router.patch("/legal-bases/{legal_basis_id}/confirm")
+def confirm_legal_basis(legal_basis_id: int, db: Session = Depends(get_db)):
+    lb = db.query(LegalBasis).filter(LegalBasis.legal_basis_id == legal_basis_id).first()
+    if not lb:
+        return {"error": "Legal basis not found"}
+    lb.review_status = "confirmed"
+    db.commit()
+    return {"legal_basis_id": legal_basis_id, "review_status": "confirmed"}
+
+
+def _normalize_article_simple(law_name: str, article: str, item: str) -> dict:
+    """Lightweight version for manual corrections — no heavy LAW_ARTICLE_MAP dependency."""
+    import json, os
+    map_path = os.path.join(os.path.dirname(__file__), "..", "services", "data", "law_article_map.json")
+    is_153 = False
+    law_version = ""
+    out_type = None
+    current_art = article
+    if os.path.exists(map_path):
+        with open(map_path, "r", encoding="utf-8") as f:
+            amap = json.load(f).get("article_to_current_153", {})
+        if article in amap:
+            info = amap[article]
+            is_153 = info.get("is_153_equivalent", False)
+            current_art = "153"
+            law_version = info.get("law", "")
+    elif "民事诉讼法" in law_name and article == "153":
+        is_153 = True
+    return {
+        "is_within_153_system": is_153,
+        "law_version": law_version,
+        "normalized_law_category": "民诉法诉讼中止一般条款" if is_153 else "",
+    }
+
+
 @router.put("/{batch_id}")
 def update_batch(
     batch_id: int,

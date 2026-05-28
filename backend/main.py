@@ -17,6 +17,12 @@ with engine.connect() as conn:
     if "legal_basis_type" not in lb_cols:
         conn.exec_driver_sql("ALTER TABLE legal_bases ADD COLUMN legal_basis_type VARCHAR(50) DEFAULT 'unknown'")
         conn.commit()
+with engine.connect() as conn:
+    lb_cols2 = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info('legal_bases')")]
+    for col_name, col_type in [("review_status", "VARCHAR(50) DEFAULT 'pending'"), ("confidence_score", "FLOAT")]:
+        if col_name not in lb_cols2:
+            conn.exec_driver_sql(f"ALTER TABLE legal_bases ADD COLUMN {col_name} {col_type}")
+    conn.commit()
 
 app = FastAPI(title="诉讼中止裁定书分析工具 API", version="0.1.0")
 

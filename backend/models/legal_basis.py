@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey
+from sqlalchemy import Column, Integer, String, Boolean, Float, ForeignKey
 
 from database import Base
 
@@ -20,3 +20,5 @@ class LegalBasis(Base):
     is_within_153_system = Column(Boolean)
     outside_153_basis_type = Column(String(200))
     legal_basis_type = Column(String(50), default="unknown")
+    review_status = Column(String(50), default="pending")
+    confidence_score = Column(Float, nullable=True)

@@ -246,6 +246,44 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-28 - Feat: Legal Basis Correction Backend API (Phase 1)
+
+### Goal
+
+Add backend CRUD endpoints for manual legal basis correction, plus review_status and confidence_score fields.
+
+### Completed
+
+- Added `review_status` (pending/confirmed, default pending) to LegalBasis model
+- Added `confidence_score` (Float, nullable) to LegalBasis model
+- Idempotent migration in main.py for both columns
+- Backfilled 1008 existing records to review_status=pending
+- Added 4 CRUD endpoints:
+  - `PUT /api/legal-bases/{id}` — update law_name, article, item, type, status
+  - `DELETE /api/legal-bases/{id}` — delete single legal basis (does not delete document/case)
+  - `POST /api/documents/{id}/legal-bases` — create new manual legal basis
+  - `PATCH /api/legal-bases/{id}/confirm` — quick confirm
+- Auto-generates full_citation from law_name + article + item on save
+- Lightweight `_normalize_article_simple()` for corrected records
+- DB backed up: `backups/data_before_review_status.db`
+
+### Files Modified
+
+- `backend/models/legal_basis.py` — +review_status, +confidence_score
+- `backend/main.py` — idempotent migration
+- `backend/routers/batches.py` — +4 CRUD endpoints + helpers
+- `DEVELOPMENT_LOG.md`
+
+### Tests / Checks
+
+- GET document legal_bases: 3 records returned with review_status ✓
+- PUT update: citation auto-generated, review_status=confirmed ✓
+- PATCH confirm: status=confirmed ✓
+- POST create: new record with full_citation ✓
+- DELETE: deleted, document still exists ✓
+
+---
+
 ## 2026-05-24 - Bugfix: Fix Legal Citation Chart Tooltip and Display
 
 ### Goal
