@@ -263,7 +263,7 @@ def legal_basis_stats(
     elif correction_status:
         base = base.filter(CaseRecord.correction_status == correction_status)
 
-    # Count pending items for display
+    # Count truly incomplete items for display (pending + no law_name)
     pending_base = db.query(LegalBasis)\
         .join(CaseRecord, LegalBasis.case_id == CaseRecord.case_id)\
         .join(DocLB, CaseRecord.document_id == DocLB.document_id)\
@@ -276,11 +276,21 @@ def legal_basis_stats(
     if correction_status == "exclude_excluded":
         pending_base = pending_base.filter(CaseRecord.correction_status != "排除")
     pending_count = pending_base.filter(
-        (LegalBasis.review_status == None) | (LegalBasis.review_status != "confirmed")
+        (LegalBasis.original_law_name == None) | (LegalBasis.original_law_name == "") |
+        (LegalBasis.original_article_number == None) | (LegalBasis.original_article_number == "") |
+        (LegalBasis.legal_basis_type == "unknown")
     ).count()
 
-    # Confirmed only for statistics
-    confirmed_base = base.filter(LegalBasis.review_status == "confirmed")
+    # Include confirmed AND complete (structurally valid) items in statistics
+    confirmed_base = base.filter(
+        (LegalBasis.review_status == "confirmed") |
+        (
+            (LegalBasis.review_status != "confirmed") &
+            LegalBasis.original_law_name.isnot(None) & (LegalBasis.original_law_name != "") &
+            LegalBasis.original_article_number.isnot(None) & (LegalBasis.original_article_number != "") &
+            (LegalBasis.legal_basis_type != "unknown")
+        )
+    )
     total_occurrences = confirmed_base.count()
     total_docs = confirmed_base.with_entities(func.count(func.distinct(CaseRecord.case_id))).scalar() or 1
 

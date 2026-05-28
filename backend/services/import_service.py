@@ -136,6 +136,7 @@ def process_import(
                     is_within_153_system=lb.get("is_within_153_system"),
                     outside_153_basis_type=lb.get("outside_153_basis_type"),
                     legal_basis_type=lb.get("legal_basis_type", "unknown"),
+                    review_status="confirmed" if lb.get("is_complete") else "pending",
                 )
                 db.add(legal)
 
@@ -258,6 +259,7 @@ def re_extract_document(document_id: int, db: Session) -> dict:
             is_within_153_system=lb.get("is_within_153_system"),
             outside_153_basis_type=lb.get("outside_153_basis_type"),
             legal_basis_type=lb.get("legal_basis_type", "unknown"),
+            review_status="confirmed" if lb.get("is_complete") else "pending",
         )
         db.add(legal)
 

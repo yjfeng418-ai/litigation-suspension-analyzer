@@ -246,6 +246,30 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-29 - Feat: Auto-Confirm Complete Legal Basis
+
+### Goal
+
+Stop requiring manual confirmation for structurally complete legal bases. Only truly incomplete items (no law name, no article, unknown type) should need review.
+
+### Completed
+
+- Added `_is_complete_law_basis()` — checks law_name, article_number, legal_basis_type
+- `_extract_legal_basis()` now outputs `is_complete` flag per basis
+- `import_service.py`: sets `review_status="confirmed"` when `is_complete` is True
+- `backfill_legal_basis.py`: same auto-confirm logic
+- `statistics.py` legal-basis endpoint: includes complete items in chart (not just confirmed); pending_count only counts truly incomplete items
+- Backfill: 179 cases, 337 re-extracted, only 10 pending, 4 preserved
+
+### Files Modified
+
+- `backend/services/field_extractor.py`
+- `backend/services/import_service.py`
+- `backend/backfill_legal_basis.py`
+- `backend/routers/statistics.py`
+
+---
+
 ## 2026-05-29 - Bugfix: Anchoring Extraction on Final Judgment Conclusion
 
 ### Goal

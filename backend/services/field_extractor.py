@@ -462,6 +462,15 @@ def _extract_application_subject(text: str) -> str:
     return "其他/不明"
 
 
+def _is_complete_law_basis(law_name: str, article: str, lb_type: str) -> bool:
+    """A legal basis is complete if it has a non-empty law name, article number, and valid type."""
+    return bool(
+        law_name and law_name.strip()
+        and article and article.strip()
+        and lb_type in ("law", "judicial_interpretation", "regulation")
+    )
+
+
 def _classify_law_type(law_name: str) -> str:
     if not law_name:
         return "unknown"
@@ -496,12 +505,15 @@ def _scan_continuations(text: str, start_pos: int, law_name: str,
                 break
             seen.add(key)
             seen.add(f":{article}:{item}")
+            lb_type = "judicial_interpretation" if is_ji else _classify_law_type(law_name)
+            is_complete = _is_complete_law_basis(law_name, article, lb_type)
             basis = {
                 "original_law_name": law_name,
                 "original_article_number": article,
                 "original_item_number": item,
                 "original_legal_text": m.group(0).strip(),
-                "legal_basis_type": "judicial_interpretation" if is_ji else _classify_law_type(law_name),
+                "legal_basis_type": lb_type,
+                "is_complete": is_complete,
             }
             basis.update(_normalize_article(law_name, article, item or ""))
             results.append(basis)
@@ -603,12 +615,14 @@ def _extract_legal_basis(text: str) -> list[dict]:
                         if ji in search_text[max(0, m.start()-200):m.end()+50]:
                             resolved_name = ji
                             break
+                is_complete = _is_complete_law_basis(resolved_name, article, _classify_law_type(resolved_name))
                 basis = {
                     "original_law_name": resolved_name or "",
                     "original_article_number": article,
                     "original_item_number": item,
                     "original_legal_text": m.group(0).strip(),
                     "legal_basis_type": _classify_law_type(resolved_name),
+                    "is_complete": is_complete,
                 }
                 basis.update(_normalize_article(resolved_name, article, item or ""))
                 results.append(basis)
@@ -636,12 +650,14 @@ def _extract_legal_basis(text: str) -> list[dict]:
                     if ji in ctx:
                         resolved_name = ji
                         break
+            is_complete = _is_complete_law_basis(resolved_name, article, _classify_law_type(resolved_name))
             basis = {
                 "original_law_name": resolved_name or "",
                 "original_article_number": article,
                 "original_item_number": item,
                 "original_legal_text": m.group(0).strip(),
                 "legal_basis_type": _classify_law_type(resolved_name),
+                "is_complete": is_complete,
             }
             basis.update(_normalize_article(resolved_name, article, item or ""))
             results.append(basis)

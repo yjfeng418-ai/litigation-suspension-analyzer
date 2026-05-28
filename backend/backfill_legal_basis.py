@@ -70,7 +70,7 @@ def backfill():
                     is_within_153_system=lb.get("is_within_153_system"),
                     outside_153_basis_type=lb.get("outside_153_basis_type"),
                     legal_basis_type=lb.get("legal_basis_type", "unknown"),
-                    review_status="pending",
+                    review_status="confirmed" if lb.get("is_complete") else "pending",
                 )
                 db.add(legal)
                 new_or_updated += 1
