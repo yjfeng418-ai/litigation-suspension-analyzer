@@ -246,6 +246,65 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-28 - Bugfix: Clear Stale Pending Legal Basis on Re-extraction
+
+### Goal
+
+Fix old wrong records (e.g., bare "第157条 [unknown]") persisting after re-extraction alongside new corrected ones.
+
+### Root Cause
+
+`re_extract_document()` deleted ALL LegalBasis records for a case, including confirmed ones. Also, backfill replaced all pending but didn't dedup against confirmed records.
+
+### Fix
+
+- `re_extract_document`: only delete pending (review_status != confirmed) records before re-inserting
+- Skip inserting new records that duplicate an existing confirmed record (same law_name + article)
+- Backfill script already handles this correctly
+
+### Files Modified
+
+- `backend/services/import_service.py` — pending-only delete + confirmed dedup skip
+
+### Tests / Checks
+
+- Before re-extract: 4 legal bases (with old "第157条" duplicate)
+- After re-extract: 3 clean records (no duplicates, no bare "第157条") ✓
+- Build: 0 errors ✓
+
+---
+
+## 2026-05-28 - Bugfix: Inherit Law Name for Consecutive Articles
+
+### Goal
+
+Fix extraction missing law name for subsequent articles connected by 、/，/；/和/及.
+
+### Root Cause
+
+After matching "《民诉法》第153条第6项", the following "、第157条第6项" was only found by standalone pattern (no law name).
+
+### Fix
+
+Added `_scan_continuations()` — after a law_name match, scans forward 300 chars for additional articles connected by delimiters (、/，/；/和/及), inheriting the same law_name. Stops when a new 《 (law name) appears.
+
+Backfill only replaces pending records, preserves confirmed ones.
+
+### Files Modified
+
+- `backend/services/field_extractor.py` — +_scan_continuations, +dedup keys
+- `backend/backfill_legal_basis.py` — preserve confirmed, replace pending only
+
+### Tests / Checks
+
+- Test 1: consecutive articles (153+157) → both with 民诉法 ✓ (no duplicates)
+- Test 2: consecutive in judicial interpretation (347+348) → both with 解释 ✓
+- Test 3: different laws (破产法20+民诉法153) → separate correctly ✓
+- Backfill: 164 cases, 1021 re-extracted, 8 confirmed preserved ✓
+- Build: 0 errors ✓
+
+---
+
 ## 2026-05-28 - Feat: Legal Basis Confirmed-Only Statistics (Phase 3)
 
 ### Goal

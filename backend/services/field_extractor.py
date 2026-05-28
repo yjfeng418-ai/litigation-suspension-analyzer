@@ -474,6 +474,43 @@ def _classify_law_type(law_name: str) -> str:
     return "unknown"
 
 
+def _scan_continuations(text: str, start_pos: int, law_name: str,
+                        is_ji: bool, seen: set) -> list[dict]:
+    """Scan for additional articles connected by 、/，/；/和/及 after a matched law name."""
+    results = []
+    ctx = text[start_pos:start_pos + 300]
+    # Continuation pattern: delimiter + article + optional paragraph + optional item
+    cont_pat = re.compile(
+        r"\s*[、，；和及]\s*(?:第\s*([\d一二三四五六七八九十百零〇]+)\s*条)?"
+        r"(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*"
+    )
+    for m in cont_pat.finditer(ctx):
+        article = _parse_article_number(m.group(1) or "")
+        item = _parse_article_number(m.group(2) or "") if m.group(2) else None
+        key = f"{law_name}:{article}:{item}"
+        if article and key not in seen:
+            # Check we haven't crossed into a new law: look for another 《 in between
+            between = text[start_pos:start_pos + m.start()]
+            if '《' in between:
+                # A new law name appeared — stop scanning
+                break
+            seen.add(key)
+            seen.add(f":{article}:{item}")
+            basis = {
+                "original_law_name": law_name,
+                "original_article_number": article,
+                "original_item_number": item,
+                "original_legal_text": m.group(0).strip(),
+                "legal_basis_type": "judicial_interpretation" if is_ji else _classify_law_type(law_name),
+            }
+            basis.update(_normalize_article(law_name, article, item or ""))
+            results.append(basis)
+        elif not article:
+            # No more articles in the continuation chain
+            break
+    return results
+
+
 def _extract_legal_basis(text: str) -> list[dict]:
     results = []
     seen = set()
@@ -529,6 +566,12 @@ def _extract_legal_basis(text: str) -> list[dict]:
                 basis.update(_normalize_article(resolved_name, article, item or ""))
                 results.append(basis)
 
+                # Scan for continuation articles: same law, connected by 、/，/；/和/及
+                if resolved_name:
+                    cont_results = _scan_continuations(text, m.end(), resolved_name,
+                                                       resolved_name in ji_names, seen)
+                    results.extend(cont_results)
+
     # Pattern 2: Standalone "第X条" — prefer direct 《》 match, fall back to nearby ji_name
     region_pat = r"(?:《([^》]+)》)?\s*第\s*([\d一二三四五六七八九十百零〇]+)\s*条(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*"
     for m in re.finditer(region_pat, text):
@@ -555,6 +598,11 @@ def _extract_legal_basis(text: str) -> list[dict]:
             }
             basis.update(_normalize_article(resolved_name, article, item or ""))
             results.append(basis)
+
+            if resolved_name:
+                cont_results = _scan_continuations(text, m.end(), resolved_name,
+                                                   resolved_name in ji_names, seen)
+                results.extend(cont_results)
 
     return results
 

@@ -1,6 +1,6 @@
 """
-Backfill: re-extract legal basis from all documents using enhanced extraction.
-Clears old LegalBasis records per case before re-inserting.
+Backfill: re-extract legal basis. Preserves confirmed records.
+Only updates/replaces pending records.
 """
 import sys
 sys.path.insert(0, '.')
@@ -17,6 +17,8 @@ def backfill():
     docs = db.query(Document).filter(Document.original_text.isnot(None)).all()
     total_cases = 0
     total_lb = 0
+    preserved = 0
+    new_or_updated = 0
     failed = 0
     samples = []
 
@@ -27,12 +29,33 @@ def backfill():
         total_cases += 1
 
         try:
-            # Remove old legal basis for this case
-            db.query(LegalBasis).filter(LegalBasis.case_id == case.case_id).delete()
+            # Delete only PENDING legal bases for this case
+            deleted = db.query(LegalBasis).filter(
+                LegalBasis.case_id == case.case_id,
+                (LegalBasis.review_status == None) | (LegalBasis.review_status != "confirmed")
+            ).delete(synchronize_session=False)
 
-            # Re-extract
+            # Count preserved confirmed records
+            confirmed = db.query(LegalBasis).filter(
+                LegalBasis.case_id == case.case_id,
+                LegalBasis.review_status == "confirmed"
+            ).count()
+            preserved += confirmed
+
+            # Re-extract from original text
             lbs = _extract_legal_basis(doc.original_text)
             for lb in lbs:
+                # Check if this same law+article already exists as confirmed
+                exists = db.query(LegalBasis).filter(
+                    LegalBasis.case_id == case.case_id,
+                    LegalBasis.original_law_name == lb.get("original_law_name", ""),
+                    LegalBasis.original_article_number == lb.get("original_article_number"),
+                    LegalBasis.review_status == "confirmed"
+                ).first()
+                if exists:
+                    preserved += 1
+                    continue
+
                 legal = LegalBasis(
                     case_id=case.case_id,
                     original_legal_text=lb.get("original_legal_text"),
@@ -47,8 +70,10 @@ def backfill():
                     is_within_153_system=lb.get("is_within_153_system"),
                     outside_153_basis_type=lb.get("outside_153_basis_type"),
                     legal_basis_type=lb.get("legal_basis_type", "unknown"),
+                    review_status="pending",
                 )
                 db.add(legal)
+                new_or_updated += 1
                 total_lb += 1
 
             if len(samples) < 5 and lbs:
@@ -59,13 +84,17 @@ def backfill():
 
     db.commit()
 
+    still_pending = db.query(LegalBasis).filter(
+        (LegalBasis.review_status == None) | (LegalBasis.review_status != "confirmed")
+    ).count()
+
     print("=== Samples ===")
     for fname, lbs in samples:
         for lb in lbs:
-            print(f"  {fname}: [{lb.get('legal_basis_type','?')}] {lb.get('original_law_name','')} 第{lb.get('original_article_number','?')}条")
+            print(f"  {fname}: [{lb.get('legal_basis_type','?')}] {lb.get('original_law_name','')[:30]} 第{lb.get('original_article_number','?')}条")
 
     db.close()
-    print(f"\nBackfill: cases={total_cases}, legal_bases={total_lb}, failed={failed}")
+    print(f"\nBackfill: cases={total_cases}, re-extracted={new_or_updated}, preserved={preserved}, pending={still_pending}, failed={failed}")
 
 
 if __name__ == "__main__":

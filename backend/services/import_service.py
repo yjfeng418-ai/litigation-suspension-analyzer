@@ -230,8 +230,20 @@ def re_extract_document(document_id: int, db: Session) -> dict:
         db.add(case_record)
         db.flush()
 
-    db.query(LegalBasis).filter(LegalBasis.case_id == case_record.case_id).delete()
+    db.query(LegalBasis).filter(
+        LegalBasis.case_id == case_record.case_id,
+        (LegalBasis.review_status == None) | (LegalBasis.review_status != "confirmed")
+    ).delete(synchronize_session=False)
     for lb in fields.get("legal_basis", []):
+        # Skip if a confirmed record with same law+article already exists
+        existing = db.query(LegalBasis).filter(
+            LegalBasis.case_id == case_record.case_id,
+            LegalBasis.original_law_name == lb.get("original_law_name", ""),
+            LegalBasis.original_article_number == lb.get("original_article_number"),
+            LegalBasis.review_status == "confirmed"
+        ).first()
+        if existing:
+            continue
         legal = LegalBasis(
             case_id=case_record.case_id,
             original_legal_text=lb.get("original_legal_text"),
