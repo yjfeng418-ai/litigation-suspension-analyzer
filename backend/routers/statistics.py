@@ -42,6 +42,18 @@ def _apply_filters(query, db: Session, filters: dict):
                  .join(BatchFilter, DocFilter.batch_id == BatchFilter.batch_id)\
                  .filter(BatchFilter.deleted_at.is_(None))
 
+    core_only = filters.get("core_only") == "true"
+    if core_only:
+        from models.legal_basis import LegalBasis as LBCore
+        # Filter to documents that have at least one 150/153 article in the 153 system
+        core_ids = db.query(CaseRecord.case_id).join(
+            LBCore, CaseRecord.case_id == LBCore.case_id
+        ).filter(
+            LBCore.is_within_153_system == True,
+            LBCore.current_equivalent_article.in_(["150", "153"])
+        ).distinct()
+        query = query.filter(CaseRecord.case_id.in_(core_ids))
+
     if filters.get("batch_ids"):
         ids = [int(x) for x in filters["batch_ids"].split(",") if x.strip()]
         if ids:
@@ -100,6 +112,7 @@ def overview(
     primary_reason_code: str = "",
     tag: str = "",
     correction_status: str = "exclude_excluded",
+    core_only: str = "true",
     db: Session = Depends(get_db),
 ):
     filters = {k: v for k, v in locals().items() if v and k not in ("db", "batch_ids")}
@@ -189,8 +202,20 @@ def overview(
 
     total = base.count()
 
+    # Calculate core/excluded counts
+    all_filters = filters.copy()
+    all_filters.pop("core_only", None)
+    base_all = db.query(CaseRecord)
+    base_all = _apply_filters(base_all, db, all_filters)
+    total_doc_count = base_all.distinct().count()
+    core_doc_count = total
+    excluded_doc_count = total_doc_count - core_doc_count
+
     return {
         "total": total,
+        "total_doc_count": total_doc_count,
+        "core_doc_count": core_doc_count,
+        "excluded_doc_count": excluded_doc_count,
         "year_stats": year_stats,
         "reason_stats": reason_stats,
         "related_case_stats": related_stats,

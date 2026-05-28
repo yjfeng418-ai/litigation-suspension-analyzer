@@ -246,6 +246,27 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-29 - Feat: Core Sample Filter for Statistics Dashboard
+
+### Goal
+
+Add toggle to show only "core sample" documents (those citing 民诉法第150/153条) in statistics.
+
+### Completed
+
+- `_apply_filters`: new `core_only` param filters CaseRecords to those with LegalBasis where `is_within_153_system=True` AND `current_equivalent_article IN (150,153)`
+- `overview`: +core_only param, +total_doc_count, +core_doc_count, +excluded_doc_count
+- `legal-basis`: +core_only param
+- Dashboard: checkbox toggle "仅统计诉讼中止核心样本", shows total/core/excluded counts
+- All charts + table respond to toggle
+
+### Files Modified
+
+- `backend/routers/statistics.py`
+- `frontend/src/pages/Dashboard.tsx`
+
+---
+
 ## 2026-05-29 - Bugfix: Sync Legal Basis Chart and Table Data + ECharts Resize
 
 ### Goal

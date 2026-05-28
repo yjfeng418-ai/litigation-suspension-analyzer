@@ -17,6 +17,9 @@ interface CrossData {
 
 interface StatsData {
   total: number;
+  total_doc_count: number;
+  core_doc_count: number;
+  excluded_doc_count: number;
   year_stats: StatItem[];
   reason_stats: StatItem[];
   related_case_stats: StatItem[];
@@ -152,6 +155,7 @@ export default function Dashboard() {
 
   const [legalBasis, setLegalBasis] = useState<LegalBasisData | null>(null);
   const [lbShowAll, setLbShowAll] = useState(false);
+  const [coreOnly, setCoreOnly] = useState(true);
   const [customField1, setCustomField1] = useState('court_region');
   const [customField2, setCustomField2] = useState('');
   const [customChartOption, setCustomChartOption] = useState<any>(null);
@@ -159,20 +163,22 @@ export default function Dashboard() {
   const fetchData = useCallback(() => {
     const params = new URLSearchParams();
     Object.entries(filters).forEach(([k, v]) => { if (v) params.append(k, v); });
+    params.append('core_only', coreOnly ? 'true' : 'false');
     api.get(`/statistics/overview?${params.toString()}`).then((res) => {
       setData(res.data);
       setLoading(false);
     });
-  }, [filters]);
+  }, [filters, coreOnly]);
 
   useEffect(() => {
     api.get('/statistics/filter-values').then((res) => setFilterValues(res.data));
     fetchData();
     const lbParams = new URLSearchParams();
     Object.entries(filters).forEach(([k, v]) => { if (v) lbParams.append(k, v); });
+    lbParams.append('core_only', coreOnly ? 'true' : 'false');
     api.get(`/statistics/legal-basis?${lbParams.toString()}`).then((res) => setLegalBasis(res.data))
       .catch(() => setLegalBasis(null));
-  }, [fetchData, filters]);
+  }, [fetchData, filters, coreOnly]);
 
   const handleFilterChange = (key: string, value: string) => {
     setFilters(prev => {
@@ -216,7 +222,21 @@ export default function Dashboard() {
   return (
     <div>
       <h1>统计看板</h1>
-      <p><Link to="/">返回首页</Link> | 文书总数: <strong>{data.total}</strong></p>
+      <p>
+        <Link to="/">返回首页</Link>
+        {' | '}
+        <label style={{ cursor: 'pointer', fontSize: '0.95em' }}>
+          <input type="checkbox" checked={coreOnly}
+            onChange={e => setCoreOnly(e.target.checked)}
+            style={{ marginRight: 4 }} />
+          仅统计诉讼中止核心样本（民诉法第150/153条）
+        </label>
+      </p>
+      <p style={{ fontSize: '0.9em', color: '#666' }}>
+        文书总数: {data.total_doc_count ?? data.total} |
+        进入统计: <strong>{data.core_doc_count ?? data.total}</strong> |
+        排除: {data.excluded_doc_count ?? 0}
+      </p>
 
       {/* Filter Bar */}
       <div style={{ border: '1px solid #ccc', padding: 10, marginBottom: 10, background: '#fafafa' }}>
