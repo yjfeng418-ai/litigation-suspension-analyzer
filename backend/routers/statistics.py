@@ -288,6 +288,7 @@ def custom_stats(body: dict, db: Session = Depends(get_db)):
 def legal_basis_stats(
     batch_ids: str = "",
     correction_status: str = "exclude_excluded",
+    core_only: str = "true",
     db: Session = Depends(get_db),
 ):
     from models.document import Document as DocLB
@@ -298,6 +299,16 @@ def legal_basis_stats(
         .join(DocLB, CaseRecord.document_id == DocLB.document_id)\
         .join(BatLB, DocLB.batch_id == BatLB.batch_id)\
         .filter(BatLB.deleted_at.is_(None))
+
+    if core_only == "true":
+        from models.legal_basis import LegalBasis as LBCore
+        core_ids = db.query(CaseRecord.case_id).join(
+            LBCore, CaseRecord.case_id == LBCore.case_id
+        ).filter(
+            LBCore.is_within_153_system == True,
+            LBCore.current_equivalent_article.in_(["150", "153"])
+        ).distinct()
+        base = base.filter(CaseRecord.case_id.in_(core_ids))
 
     if batch_ids:
         ids = [int(x) for x in batch_ids.split(",") if x.strip()]
