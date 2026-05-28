@@ -478,13 +478,27 @@ def _extract_legal_basis(text: str) -> list[dict]:
     results = []
     seen = set()
 
-    # Extract judicial interpretation names: 《最高人民法院关于...》 or standalone 最高人民法院关于...
-    ji_pattern = r"《?(最高人民法院[^》\n]{4,80}?)》?"
+    # Extract judicial interpretation names using collapsed-whitespace text (PDF line breaks)
     ji_names = set()
-    for m in re.finditer(ji_pattern, text):
+    ji_src = text.replace('\n', ' ').replace('\r', ' ')
+    ji_endings = r"(?:的解释|的规定|批复|决定|意见|通知|会议纪要|工作座谈会纪要)"
+    # With 书名号: 《最高人民法院关于...的解释》
+    for m in re.finditer(r"《(最高人民法院关于[^》]{4,200}?" + ji_endings + r")》", ji_src):
         name = m.group(1).strip()
-        if len(name) >= 8:
+        if len(name) >= 10:
             ji_names.add(name)
+    # Without 书名号
+    for m in re.finditer(r"(最高人民法院关于[^，。；]{4,200}?" + ji_endings + r")", ji_src):
+        name = m.group(1).strip()
+        if len(name) >= 10:
+            ji_names.add(name)
+    # Fallback: catch names that may have 书名号 embedded
+    if not ji_names:
+        for m in re.finditer(r"(最高人民法院关于[^，。；]{4,250})", ji_src):
+            name = m.group(1).strip()
+            if any(kw in name for kw in ["解释", "规定", "批复", "决定", "意见"]):
+                if len(name) >= 12:
+                    ji_names.add(name)
 
     # Pattern 1: "依照/依据/根据...《法律》第X条"  (with broader context)
     law_contexts = [
@@ -515,7 +529,7 @@ def _extract_legal_basis(text: str) -> list[dict]:
                 basis.update(_normalize_article(resolved_name, article, item or ""))
                 results.append(basis)
 
-    # Pattern 2: Standalone "第X条" with surrounding law name
+    # Pattern 2: Standalone "第X条" — prefer direct 《》 match, fall back to nearby ji_name
     region_pat = r"(?:《([^》]+)》)?\s*第\s*([\d一二三四五六七八九十百零〇]+)\s*条(?:\s*(?:第\s*[（(]?([\d一二三四五六七八九十]+)[）)]?\s*[款项]))*"
     for m in re.finditer(region_pat, text):
         law_name = m.group(1) or ""
@@ -525,9 +539,11 @@ def _extract_legal_basis(text: str) -> list[dict]:
         if article and key not in seen:
             seen.add(key)
             resolved_name = law_name.strip()
+            # Only link to ji_name if no direct 《》 match AND the ji is very close (within 80 chars)
             if not resolved_name:
                 for ji in ji_names:
-                    if ji in text[max(0, m.start()-200):m.end()+50]:
+                    ctx = text[max(0, m.start()-80):m.end()+30]
+                    if ji in ctx:
                         resolved_name = ji
                         break
             basis = {

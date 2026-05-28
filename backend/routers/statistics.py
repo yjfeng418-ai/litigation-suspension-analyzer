@@ -263,26 +263,31 @@ def legal_basis_stats(
     elif correction_status:
         base = base.filter(CaseRecord.correction_status == correction_status)
 
-    # By law name
+    total_occurrences = base.count()
+    total_docs = base.with_entities(func.count(func.distinct(CaseRecord.case_id))).scalar() or 1
+
+    # By law name: deduplicated by document (same doc+law counts once)
     law_rows = base.with_entities(
         LegalBasis.original_law_name, LegalBasis.legal_basis_type,
         func.count(), func.count(func.distinct(CaseRecord.case_id))
     ).group_by(LegalBasis.original_law_name, LegalBasis.legal_basis_type)\
-     .order_by(func.count().desc()).all()
+     .order_by(func.count(func.distinct(CaseRecord.case_id)).desc()).all()
 
     by_law_name = [
         {"name": r[0] or "未识别", "type": r[1] or "unknown",
-         "occurrence_count": r[2], "document_count": r[3]}
+         "occurrence_count": r[2], "document_count": r[3],
+         "occurrence_ratio": round(r[2] / max(total_occurrences, 1), 4),
+         "document_ratio": round(r[3] / max(total_docs, 1), 4)}
         for r in law_rows
     ]
 
-    # By citation (law name + article)
+    # By citation: deduplicated by document (same doc+article counts once)
     cit_rows = base.with_entities(
         LegalBasis.original_law_name, LegalBasis.original_article_number,
         LegalBasis.legal_basis_type,
         func.count(), func.count(func.distinct(CaseRecord.case_id))
     ).group_by(LegalBasis.original_law_name, LegalBasis.original_article_number, LegalBasis.legal_basis_type)\
-     .order_by(func.count().desc()).limit(50).all()
+     .order_by(func.count(func.distinct(CaseRecord.case_id)).desc()).all()
 
     by_citation = []
     for r in cit_rows:
@@ -296,6 +301,8 @@ def legal_basis_stats(
             "type": r[2] or "unknown",
             "occurrence_count": r[3],
             "document_count": r[4],
+            "occurrence_ratio": round(r[3] / max(total_occurrences, 1), 4),
+            "document_ratio": round(r[4] / max(total_docs, 1), 4),
         })
 
     return {"by_law_name": by_law_name, "by_citation": by_citation}

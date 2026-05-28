@@ -246,6 +246,131 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-24 - Bugfix: Fix Legal Citation Chart Tooltip and Display
+
+### Goal
+
+Fix tooltip showing wrong law name (index mismatch from reverse()), remove by_law_name view, filter chart items without law_name.
+
+### Fixes
+
+- Removed `lbView` toggle — only citation view now
+- Built unified `displayForChart` array, passed `itemData` through series data
+- Tooltip reads `p[0].data.itemData` instead of separate array by index
+- Chart excludes items without `law_name`; table keeps them with "待校对" marker
+- Removed `labels.reverse()` / `primary.reverse()` anti-pattern
+- Removed unused `lbView`, `chartValues`, `chartRatios` variables
+
+### Files Modified
+
+- `frontend/src/pages/Dashboard.tsx`
+
+---
+
+## 2026-05-24 - UI: Make Legal Citation the Default Statistics View
+
+### Goal
+
+Change legal basis statistics default view from "by law name" to "by full citation (law name + article)".
+
+### Completed
+
+- Default `lbView` changed from `by_law_name` to `by_citation`
+- Chart title changed to "法律依据统计——按法律/司法解释名称 + 条款"
+- Dropdown reordered: citation first, law name second
+- Empty law_name in table shown as "法律名称未识别"
+- No backend changes
+
+### Files Modified
+
+- `frontend/src/pages/Dashboard.tsx`
+
+---
+
+## 2026-05-24 - Bugfix: Deduplicate Legal Basis Stats and Fix Law-Interpretation Mapping
+
+### Goal
+
+Fix two issues: (1) "按名称统计" counted same law multiple times per document; (2) standalone articles misattributed to distant judicial interpretation names.
+
+### Fixes
+
+**Bug 1 — Dedup**: Changed `by_law_name` ORDER BY and primary metric to `document_count`. Frontend chart now displays "涉及文书数" for name view and "出现次数" for citation view.
+
+**Bug 2 — Misattribution**: Reduced ji_name fallback context window from 200→80 chars. Standalone `《X》第Y条` with direct 书名号 match no longer falls back to nearby judicial interpretation name unless within 80 chars.
+
+### Files Modified
+
+- `backend/routers/statistics.py` — by_law_name sorted by document_count
+- `backend/services/field_extractor.py` — narrower ji context window
+- `frontend/src/pages/Dashboard.tsx` — name view uses document_count, citation view uses occurrence_count
+
+### Tests / Checks
+
+- 第157条 correctly typed as [unknown] (not judicial_interpretation) ✓
+- No truncated 最高法 names in API ✓
+- document_count dedup: 1 doc per law name ✓
+- Backfill: 63 cases, 390 entries, 0 failures ✓
+- Build: 0 errors ✓
+
+---
+
+## 2026-05-24 - Bugfix: Legal Basis Name and Ratio Display
+
+### Goal
+
+Fix truncated judicial interpretation names, add occurrence/document ratios, add full data table, support show-all toggle.
+
+### Completed
+
+- Fixed ji_pattern from `{4,80}?` (non-greedy) to `{4,200}?` with explicit ending keywords (的解释/的规定/批复/决定/意见)
+- Used whitespace-collapsed text for cross-line PDF matching
+- Added `occurrence_ratio` and `document_ratio` to legal-basis API
+- Removed 50-item limit on by_citation (returns all)
+- Added "Top 20 / 显示全部" checkbox toggle in Dashboard
+- Added label showing ratio on bar chart (right side of each bar)
+- Added full data table below chart (name, article, type, counts, ratios)
+- Tooltip now shows full name, type, occurrence count+ratio, document count+ratio
+
+### Files Modified
+
+- `backend/services/field_extractor.py` — ji_pattern fix
+- `backend/routers/statistics.py` — +ratios, remove limit
+- `frontend/src/pages/Dashboard.tsx` — +toggle, +ratio labels, +table
+- `DEVELOPMENT_LOG.md`
+
+### Tests / Checks
+
+- "最高人民法院关于适用" standalone: NOT in API output ✓
+- Full name correctly identified: "最高人民法院关于适用《中华人民共和国民事诉讼法》的解释" ✓
+- API ratios: occurrence_ratio=0.6667 ✓
+- Backfill: 63 cases, 390 entries, 0 failures ✓
+- Build: 0 errors ✓
+
+---
+
+## 2026-05-24 - Feat: Legal Basis Statistics Chart (Phase 2)
+
+### Goal
+
+Add legal basis statistics chart to the dashboard using the /api/statistics/legal-basis endpoint.
+
+### Completed
+
+- Added horizontal bar chart "法律依据统计" in Dashboard, full-width below region chart
+- Two views: "按法律/司法解释名称" and "按法律名称+条款" (dropdown toggle)
+- Top 20 display with auto-height (24px per bar + 80px overhead)
+- Tooltip shows full name, occurrence count, and document count
+- y-axis truncates long names (width: 320px, overflow: truncate)
+- Filters respect batch selection and correction_status
+- No backend changes
+
+### Files Modified
+
+- `frontend/src/pages/Dashboard.tsx`
+
+---
+
 ## 2026-05-24 - Feat: Legal Basis Extraction and Statistics API (Phase 1)
 
 ### Goal
