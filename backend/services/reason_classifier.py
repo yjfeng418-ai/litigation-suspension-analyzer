@@ -303,13 +303,6 @@ def _classify_related_case_type(legal_bases: list[dict], text: str) -> dict:
             mapped = _match_article_in_map(law, art, section)
             if mapped and mapped != "无法识别":
                 return {"name": mapped, "confidence": 0.9}
-
-    # Priority 2: If item-5 was matched but no specific article found, mark as 无法识别
-    for lb in legal_bases:
-        if lb.get("is_within_153_system") and lb.get("current_equivalent_item") == "5":
-            return {"name": "无法识别", "confidence": 0.6}
-
-    # Priority 3: Keyword-based extraction (narrow scope)
     scope = _extract_related_case_scope(text)
     if not scope:
         return {"name": "关联案件类型不明", "confidence": 0.1}

@@ -320,6 +320,24 @@ Rewrote `_extract_application_subject()`:
 
 ---
 
+## 2026-06-01 - Bugfix: Restore Keyword Fallback for Related Case Type
+
+### Goal
+
+Fix 260/406 related_case documents showing "无法识别" — the short-circuit returned
+"无法识别" for plain 153-item-5 before keyword matching could run.
+
+### Fix
+
+Removed the early-return block that short-circuited keyword matching for item-5
+documents without special article map entries. Keyword matching now runs as fallback.
+
+### Files Modified
+
+- `backend/services/reason_classifier.py`
+
+---
+
 ## 2026-05-29 - Bugfix: Prioritize Criminal Related Case Type
 
 ### Goal
