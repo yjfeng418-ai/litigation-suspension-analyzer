@@ -246,6 +246,67 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-05-29 - Bugfix: Flexible Application Subject Detection
+
+### Goal
+
+Fix application subject detection: too many false positives for "法院依职权", too strict "申请中止" matching.
+
+### Root Cause
+
+1. "本院裁定中止" matched as court ex-officio when it's just the ruling conclusion
+2. Only fixed "申请中止" pattern matched — natural expressions like "认为应待另案审结" weren't caught
+
+### Fix
+
+Rewrote `_extract_application_subject()`:
+- Sentence-level suspension-context scoping instead of full text[:1500]
+- Flexible matching: subject word + request word + suspension word in same clause
+- Priority: 双方 → 第三人 → 原告 → 被告 → 法院依职权( strict: only explicit 依职权) → 其他/不明
+- Exclusion filters for non-suspension requests (追加被执行人, 财产保全, etc.)
+- Court ex-officio: only matches explicit "依职权" phrases; "本院裁定中止" no longer triggers it
+
+### Files Modified
+
+- `backend/services/field_extractor.py`
+
+### Tests / Checks
+
+- 12 test cases: ALL PASS ✓
+- Build: 0 errors ✓
+
+---
+
+## 2026-05-29 - Bugfix: Prioritize Criminal Related Case Type
+
+### Goal
+
+Fix related case type being incorrectly classified as "民事" when the suspension basis clearly references a criminal case.
+
+### Root Cause
+
+`_classify_related_case_type` used full-text scoring. Documents with "民事裁定书" headers scored higher for civil keywords even when the suspension paragraph referenced a criminal case.
+
+### Fix
+
+- Added `_extract_related_case_scope()`: extracts focused paragraphs around suspension-reason indicators (re.S for cross-line matching)
+- Rewrote `_classify_related_case_type()`: hard priority rules (criminal → admin → bankruptcy → enforcement → arbitration → civil), with no fallback to full-text
+- Civil classification strictly requires explicit "另案民事诉讼/民事案件" in scope; "民事裁定书" header no longer leaks in
+
+### Files Modified
+
+- `backend/services/reason_classifier.py`
+
+### Tests / Checks
+
+- Criminal context (诈骗/公安局/刑事案件) → 关联刑事诉讼 ✓
+- Civil context (另案民事诉讼) → 关联民事诉讼 ✓
+- Admin/bankruptcy contexts → correct ✓
+- "民事裁定书" header does NOT leak into civil classification ✓
+- Build: 0 errors ✓
+
+---
+
 ## 2026-05-29 - Feat: Core Sample Filter for Statistics Dashboard
 
 ### Goal
