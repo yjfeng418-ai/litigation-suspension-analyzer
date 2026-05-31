@@ -412,52 +412,93 @@ def _extract_parties(text: str) -> tuple[str | None, str | None]:
 
 
 def _extract_application_subject(text: str) -> str:
-    """Identify who applied for suspension."""
-    text_1000 = text[:1500]
+    """Identify who applied for suspension, using flexible context matching."""
 
-    checks = [
-        ("双方共同申请", [
-            r"双方.*?申请",
-            r"共同.*?申请",
-            r"协商一致.*?中止",
-            r"达成.*?中止.*?协议",
-            r"双方当事人.*?申请",
-        ]),
-        ("法院依职权", [
-            r"本院认为.*?应.*?中止",
-            r"法院依职权",
-            r"依职权.*?中止",
-            r"本院.*?依职权",
-            r"本院裁定中止",
-        ]),
-        ("原告/申请人", [
-            r"原告.*?申请.*?中止",
-            r"申请人.*?申请.*?中止",
-            r"上诉人.*?申请.*?中止",
-            r"原告.*?请求.*?中止",
-            r"原告.*?认为.*?应.*?中止",
-        ]),
-        ("被告/被申请人", [
-            r"被告.*?申请.*?中止",
-            r"被申请人.*?申请.*?中止",
-            r"被上诉人.*?申请.*?中止",
-            r"被告.*?请求.*?中止",
-        ]),
-        ("第三人", [
-            r"第三人.*?申请.*?中止",
-            r"第三人.*?请求.*?中止",
-        ]),
+    # 1. Find candidate sentences that contain suspension-related semantics
+    suspension_clues = [
+        r"中止", r"中止诉讼", r"中止审理", r"暂停审理", r"暂缓审理",
+        r"待另有?案", r"待相关案件", r"待刑事", r"待鉴定", r"待破产",
+        r"待\S{0,4}程序", r"恢复审理", r"依职权",
+    ]
+    clauses = re.split(r"[。；\n]", text)
+    candidates = []
+    for clause in clauses:
+        for clue in suspension_clues:
+            if re.search(clue, clause):
+                candidates.append(clause)
+                break
+
+    scope = "\n".join(candidates)
+    if not scope:
+        scope = text  # single-sentence or very short document
+
+    # Exclusion patterns — not suspension applications
+    exclusions = [
+        r"追加.{0,6}被执行人", r"变更.{0,6}被执行人",
+        r"撤销.{0,4}裁定", r"财产保全", r"驳回.{0,4}诉讼请求",
+        r"继续审理", r"依法判决", r"诉讼请求",
     ]
 
-    for label, patterns in checks:
-        for pat in patterns:
-            if re.search(pat, text_1000):
-                return label
+    # 2. Check if a clause contains subject + action + suspension semantics
+    def _has_subject(clause: str, group: str) -> bool:
+        if group == "双方":
+            return bool(re.search(r"双方|双方当事人|原被告双方|各方当事人|一致同意|共同申请", clause))
+        if group == "第三人":
+            return bool(re.search(r"第三人", clause))
+        if group == "原告":
+            return bool(re.search(r"原告|申请人|上诉人|再审申请人|申请执行人|执行申请人", clause))
+        if group == "被告":
+            return bool(re.search(r"被告|被申请人|被上诉人|被执行人", clause))
+        return False
 
-    if re.search(r"原告|申请人|上诉人", text_1000):
-        return "原告/申请人"
-    if re.search(r"被告|被申请人", text_1000):
-        return "被告/被申请人"
+    def _has_suspension(clause: str) -> bool:
+        return bool(re.search(
+            r"中止|中止审理|中止诉讼|暂停审理|暂缓审理|待另有?案|待刑事"
+            r"|待鉴定|待破产|待.{0,4}程序|暂不审理|应待.{0,10}后",
+            clause))
+
+    def _has_request(clause: str) -> bool:
+        return bool(re.search(
+            r"申请|请求|提出.{0,10}(?:中止|暂停|暂缓)|主张.{0,10}(?:中止|暂停|暂缓)"
+            r"|要求.{0,10}(?:中止|暂停|暂缓)"
+            r"|认为.{0,20}(?:应当|应|该)(?:中止|暂停|暂缓|待)"
+            r"|应待.{0,10}(?:审|处理|结案)"
+            r"|同意|协商一致|达成一致|一致同意",
+            clause))
+
+    def _is_excluded(clause: str) -> bool:
+        for pat in exclusions:
+            if re.search(pat, clause):
+                return True
+        return False
+
+    def _qualifies(clause: str, group: str) -> bool:
+        return _has_subject(clause, group) and _has_suspension(clause) and _has_request(clause) and not _is_excluded(clause)
+
+    # Priority 1: 双方共同申请
+    for c in candidates:
+        if _qualifies(c, "双方"):
+            return "双方共同申请"
+
+    # Priority 2: 第三人
+    for c in candidates:
+        if _qualifies(c, "第三人"):
+            return "第三人"
+
+    # Priority 3: 原告/申请人
+    for c in candidates:
+        if _qualifies(c, "原告"):
+            return "原告/申请人"
+
+    # Priority 3 (same tier): 被告/被申请人
+    for c in candidates:
+        if _qualifies(c, "被告"):
+            return "被告/被申请人"
+
+    # Priority 4: 法院依职权 — only explicit 依职权 wording
+    for c in candidates:
+        if re.search(r"本院.{0,3}依职权|法院依职权|依职权.{0,5}中止|依职权.{0,5}裁定", c):
+            return "法院依职权"
 
     return "其他/不明"
 
