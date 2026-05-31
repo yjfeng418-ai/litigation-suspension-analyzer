@@ -60,6 +60,153 @@ def _check_item2_override(legal_bases: list[dict]) -> str | None:
     return None
 
 
+# ═══════════════════════════════════════════════════════════════
+# Suspension Basis Gate — prevents non-suspension docs from
+# entering 153-system keyword classification (Step 2 / Step 4).
+# ═══════════════════════════════════════════════════════════════
+
+
+def _has_suspension_basis(legal_bases: list[dict], text: str) -> bool:
+    """Check whether the document has a genuine suspension-relevant legal basis.
+
+    This is the准入 gate for keyword-based primary-reason classification.
+    Only documents whose final ruling cites an actual suspension legal basis
+    may enter Step 2 (keyword scoring) or Step 4 (generic keyword fallback).
+
+    Returns True when ANY of the following holds:
+      1. At least one legal basis is within the 153 system and maps to
+         article 150 or 153 (direct statutory suspension basis).
+      2. At least one legal basis matches the special article map
+         (suspension_article_map.json) — e.g. 破产法20, 仲裁法74.
+      3. At least one legal basis has current_equivalent_item = '6'
+         (157条第6项 — 裁定形式依据) AND the judgment region near
+         the ruling conclusion or the article reference explicitly
+         orders 中止诉讼 / 中止审理 / 本案中止诉讼.
+
+    Documents that fail ALL three conditions are NOT suspension rulings
+    and must NOT be classified via keyword matching into the 153 system.
+    """
+    # Condition 1: Direct 150 / 153 statutory basis
+    for lb in legal_bases:
+        if lb.get("is_within_153_system") and \
+           lb.get("current_equivalent_article") in ("150", "153"):
+            return True
+
+    # Condition 2: Special article map match
+    for lb in legal_bases:
+        law = lb.get("original_law_name", "")
+        art = lb.get("original_article_number", "")
+        for section in ["第二项_特殊映射", "第五项_关联案件", "第六项_其他中止情形"]:
+            if _match_article_in_map(law, art, section):
+                return True
+
+    # Condition 3: 157条第6项 + explicit suspension ruling in judgment region
+    # 157条第6项 is only a procedural-form basis, NOT a substantive suspension
+    # basis by itself. It only counts when the judgment text actually orders
+    # suspension — verified by checking the region around the ruling conclusion
+    # or the 157 article reference itself.
+    for lb in legal_bases:
+        if lb.get("current_equivalent_item") == "6":
+            # Search near the last "裁定如下/判决如下" for suspension language
+            ruling_matches = list(re.finditer(r'裁定如下|判决如下', text))
+            if ruling_matches:
+                last_ruling = ruling_matches[-1]
+                start = max(0, last_ruling.start() - 200)
+                end = min(len(text), last_ruling.end() + 200)
+                if re.search(r'中止诉讼|中止审理|本案中止', text[start:end]):
+                    return True
+            # Fallback: search near the 157 article reference itself
+            for m in re.finditer(r'第.{0,5}157条|第一百五十七条', text):
+                start = max(0, m.start() - 200)
+                end = min(len(text), m.end() + 200)
+                if re.search(r'中止诉讼|中止审理|本案中止', text[start:end]):
+                    return True
+
+    return False
+
+
+def _extract_suspension_context(text: str) -> str:
+    """Extract focused text portions relevant to suspension-reason classification.
+
+    Keyword matching in Step 2 / Step 4 must operate on this scoped context,
+    NOT on the full document text.  This prevents false matches from:
+
+      - Party arguments (当事人主张)
+      - Prior-court transcriptions (原审转述)
+      - Procedural history (程序历史)
+      - Reasoning about legal provisions the court did NOT adopt
+      - Headers, titles, case numbers, signatures
+
+    Returns:
+      Concatenated relevant text portions, or empty string if nothing found.
+    """
+    if not text:
+        return ""
+
+    parts: list[str] = []
+
+    # ── Source 1: Final judgment basis region ──
+    # The last "依照/依据/根据 ... 裁定如下/判决如下" pair carries the
+    # court's actual ruling basis.
+    ruling_matches = list(re.finditer(r'裁定如下|判决如下', text))
+    if ruling_matches:
+        last_ruling = ruling_matches[-1]
+        before_ruling = text[:last_ruling.start()]
+        basis_matches = list(re.finditer(r'依照|依据|根据', before_ruling))
+        if basis_matches:
+            last_basis = basis_matches[-1]
+            start = max(0, last_basis.start() - 80)
+            end = min(len(text), last_ruling.end() + 50)
+            parts.append(text[start:end])
+
+    # ── Source 2: Paragraphs with explicit suspension ruling language ──
+    paragraphs = re.split(r'\n\s*\n', text)
+    for para in paragraphs:
+        para = para.strip()
+        if not para or len(para) < 15:
+            continue
+
+        # Skip header-like paragraphs (court name lines)
+        if re.match(r'^[\s　]*[A-Za-z0-9\-〔〕一-鿿]{0,10}'
+                    r'(?:人民法院|中级|高级|最高|基层|特区|互联网)', para):
+            continue
+
+        # Skip party-argument paragraphs:
+        #   上诉人/被上诉人/原告/被告 ... 称/主张/申请再审/辩称
+        if re.search(r'(?:上诉人|被上诉人|申请再审人|再审申请人|'
+                     r'原告|被告|第三人|申请人|异议人|申诉人)'
+                     r'[^，。；]{0,30}(?:称|主张|认为|申请再审|辩称)', para):
+            # Keep if court's own response (本院认为/本院经审查) is in same para
+            if not re.search(r'本院(?:认为|经审查|经审理)', para):
+                continue
+
+        # Skip pure procedural-history paragraphs (prior court, not this ruling)
+        if re.search(r'^.{0,30}(?:一审法院|原审法院|原审判决|原审查明|一审查明)', para) and \
+           not re.search(r'本院|本裁定|本案', para):
+            continue
+
+        # Include paragraphs that explicitly mention suspension ruling
+        if re.search(r'中止诉讼|中止审理|本案中止', para):
+            parts.append(para)
+
+    # ── Source 3: Sentences near 150 / 153 article references ──
+    # Catches the suspension-reason discussion that might not use the exact
+    # phrase "中止诉讼" but is next to the statutory basis.
+    art_refs = list(re.finditer(
+        r'第.{0,5}150条|第.{0,5}153条|第一百五十条|第一百五十三条', text))
+    for m in art_refs:
+        start = max(0, m.start() - 150)
+        end = min(len(text), m.end() + 150)
+        parts.append(text[start:end])
+
+    return '\n'.join(parts)
+
+
+# ═══════════════════════════════════════════════════════════════
+# Primary classifier
+# ═══════════════════════════════════════════════════════════════
+
+
 def classify_reason(
     text: str,
     legal_bases: list[dict],
@@ -111,7 +258,7 @@ def classify_reason(
                 "confidence_score": sub["confidence"],
             })
             result["confidence_score"] += sub["confidence"] * 0.2
-    
+
     tags = _extract_tags(text)
     result["tags"].extend(tags)
     if tags:
@@ -196,7 +343,9 @@ def _normalize_drilldown(code: str, label: str) -> str:
 
 
 def _classify_primary(legal_bases: list[dict], text: str) -> dict:
-    # Step 0: Check special article map — outside-153 laws mapped to 153 categories
+    # ── Step 0: Special article map — always takes priority ──
+    # These are structural matches against suspension_article_map.json.
+    # No gate needed — the map itself defines what is a suspension basis.
     for lb in legal_bases:
         law = lb.get("original_law_name", "")
         art = lb.get("original_article_number", "")
@@ -207,7 +356,8 @@ def _classify_primary(legal_bases: list[dict], text: str) -> dict:
             reason = KW["primary_reasons"]["6"]
             return {"name": reason["name"], "code": reason["code"], "confidence": 0.9}
 
-    # Step 1: Check if any legal basis maps to 153 system with specific item
+    # ── Step 1: 153 system with specific item — structural match ──
+    # Also no gate needed — based on structured legal basis data.
     for lb in legal_bases:
         if lb.get("is_within_153_system"):
             item = lb.get("current_equivalent_item")
@@ -220,35 +370,55 @@ def _classify_primary(legal_bases: list[dict], text: str) -> dict:
                 "confidence": 0.5,
             }
 
-    # Step 2: Score all primary reasons by keyword match
-    scores = {}
-    for key, info in KW.get("primary_reasons", {}).items():
-        if key == "7":
-            continue
-        score = 0
-        for kw in info.get("keywords", []):
-            if re.search(kw, text):
-                score += info.get("weight", 1)
-        if score > 0:
-            scores[key] = (info, score)
+    # ── Gate: does this document have ANY suspension legal basis? ──
+    # Documents that fail this gate are NOT suspension rulings.
+    # They must not enter keyword-based 153-system classification.
+    has_basis = _has_suspension_basis(legal_bases, text)
 
-    if scores:
-        best_key = max(scores, key=lambda k: scores[k][1])
-        info = scores[best_key][0]
-        conf = min(0.8, scores[best_key][1] / 15)
-        return {"name": info["name"], "code": info["code"], "confidence": conf}
+    if has_basis:
+        scoped_text = _extract_suspension_context(text)
+        search_text = scoped_text if scoped_text else text
+    else:
+        search_text = ""
 
-    # Step 3: Check if any legal basis is outside 153 system
-    for lb in legal_bases:
-        if lb.get("outside_153_basis_type"):
-            return {
-                "name": KW["primary_reasons"]["7"]["name"],
-                "code": "outside_153",
-                "confidence": 0.6,
-            }
+    # ── Step 2: Keyword scoring — GATED ──
+    # Only runs when the document has a genuine suspension basis.
+    # Keywords are matched against scoped suspension context, NOT full text.
+    if has_basis:
+        scores: dict[str, tuple[dict, int]] = {}
+        for key, info in KW.get("primary_reasons", {}).items():
+            if key == "7":
+                continue
+            score = 0
+            for kw in info.get("keywords", []):
+                if re.search(kw, search_text):
+                    score += info.get("weight", 1)
+            if score > 0:
+                scores[key] = (info, score)
 
-    # Step 4: Check general suspension-related keywords
-    if re.search(r"中止|中止诉讼|暂停审理", text):
+        if scores:
+            best_key = max(scores, key=lambda k: scores[k][1])
+            info = scores[best_key][0]
+            conf = min(0.8, scores[best_key][1] / 15)
+            return {"name": info["name"], "code": info["code"], "confidence": conf}
+
+    # ── Step 3: Outside-153 basis — GATED ──
+    # "民诉法其他条文" (e.g. art.171, 204, 148) is NOT a suspension basis
+    # and must not produce an outside_153 classification. Only documents
+    # that pass the suspension-basis gate may be classified as outside_153.
+    if has_basis:
+        for lb in legal_bases:
+            if lb.get("outside_153_basis_type"):
+                return {
+                    "name": KW["primary_reasons"]["7"]["name"],
+                    "code": "outside_153",
+                    "confidence": 0.6,
+                }
+
+    # ── Step 4: Generic suspension keyword fallback — GATED ──
+    # Same gate as Step 2. Without a suspension basis, even seeing "中止"
+    # in the text does not make this a suspension ruling.
+    if has_basis and re.search(r"中止|中止诉讼|暂停审理", search_text):
         return {
             "name": KW["primary_reasons"]["6"]["name"],
             "code": "other_153",
@@ -348,11 +518,9 @@ def _classify_related_case_type(legal_bases: list[dict], text: str) -> dict:
 
     return {"name": "关联案件类型不明", "confidence": 0.1}
 
-    return {"name": "关联案件类型不明", "confidence": 0.1}
-
 
 def _classify_other_reason(legal_bases: list[dict], text: str) -> dict:
-    # Priority 1: Check article map first
+    # Priority 1: Check article map first (structural, always active)
     for section in ["第六项_其他中止情形"]:
         for lb in legal_bases:
             law = lb.get("original_law_name", "")
@@ -362,16 +530,19 @@ def _classify_other_reason(legal_bases: list[dict], text: str) -> dict:
                 return {"name": mapped, "confidence": 0.9}
 
     # Priority 2: If item-6 was matched but no specific mapping, mark as 其他
+    # (structural — based on legal basis data)
     for lb in legal_bases:
         if lb.get("is_within_153_system") and lb.get("current_equivalent_item") == "6":
             return {"name": "其他", "confidence": 0.6}
 
-    # Priority 3: Keyword-based extraction
-    scores = {}
+    # Priority 3: Keyword-based extraction — SCOPED to suspension context
+    scoped = _extract_suspension_context(text)
+    search_text = scoped if scoped else text
+    scores: dict[str, int] = {}
     for name, info in KW.get("other_reasons", {}).items():
         score = 0
         for kw in info.get("keywords", []):
-            if re.search(kw, text):
+            if re.search(kw, search_text):
                 score += info.get("weight", 1)
         if score > 0:
             scores[name] = score
@@ -385,15 +556,19 @@ def _classify_other_reason(legal_bases: list[dict], text: str) -> dict:
 
 
 def _classify_outside_153_type(legal_bases: list[dict], text: str) -> dict:
+    # Structural: directly from legal_basis data
     for lb in legal_bases:
         if lb.get("outside_153_basis_type"):
             return {"name": lb["outside_153_basis_type"], "confidence": 0.8}
 
-    scores = {}
+    # Keyword fallback — SCOPED to suspension context
+    scoped = _extract_suspension_context(text)
+    search_text = scoped if scoped else text
+    scores: dict[str, int] = {}
     for name, info in KW.get("outside_153_types", {}).items():
         score = 0
         for kw in info.get("keywords", []):
-            if re.search(kw, text):
+            if re.search(kw, search_text):
                 score += info.get("weight", 1)
         if score > 0:
             scores[name] = score

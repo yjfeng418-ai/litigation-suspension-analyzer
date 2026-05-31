@@ -63,6 +63,84 @@ Describe the next task or stage.
 
 ---
 
+## 2026-06-01 - Bugfix: Add Suspension-Basis Gate to Keyword Classification
+
+### Goal
+
+Prevent non-suspension documents (e.g., rulings citing CPL art.171/204/148/332) from being misclassified into the 153 system via keyword fallback in `_classify_primary()`.
+
+### Root Cause
+
+`_classify_primary()` Step 2 (keyword scoring) and Step 4 (generic keyword fallback) used full-text regex matching without any准入 gate. Documents whose final legal basis was CPL art.171 (appeal procedure), art.204 (retrial), art.148 (withdrawal), art.332 (second-instance procedure), etc. were matched by keywords like "以……审理结果为依据", "另案……尚未审结", "中止" appearing in party arguments or procedural history — and were misclassified as `related_case / 无法识别` or `other_153`.
+
+Database diagnosis confirmed:
+- 288 of 457 `related_case` documents have `related_case_type = 无法识别`
+- 213 of 457 `related_case` documents have NO 150/153 in their legal bases
+- 121 of 346 `other_153` documents also lack 150/153
+- Of the 288 "无法识别" documents, ~46 were classified purely by keyword fallback (no 150/153, no article map match)
+- These 46 cite articles like: 177 (18 cases), 330 (10), 178 (10), 148 (8), 332 (7), 171 (7), 204 (3), etc. — none of which are suspension grounds
+
+### Completed
+
+- Added `_has_suspension_basis(legal_bases, text)`:准入 gate that returns True only when the document has at least one of:
+  1. Direct 150/153 statutory basis (`is_within_153_system=True` and `current_equivalent_article IN (150,153)`)
+  2. Special article map match (suspension_article_map.json — e.g. 破产法20, 仲裁法74)
+  3. 157条第6项 (`current_equivalent_item='6'`) AND the judgment region explicitly orders 中止诉讼/中止审理/本案中止 (157 item 6 alone, without explicit suspension language, does NOT pass)
+- Added `_extract_suspension_context(text)`: scopes keyword matching to suspension-relevant text portions only:
+  - Final judgment basis region (last 依照/依据/根据 … 裁定如下/判决如下)
+  - Paragraphs with explicit suspension ruling language (中止诉讼/中止审理/本案中止)
+  - Sentences near 150/153 article references
+  - Explicitly EXCLUDES: party arguments (XX称/主张), prior-court transcriptions (一审法院/原审), headers, signatures
+- Modified `_classify_primary()`:
+  - Step 2 (keyword scoring): GATED behind `_has_suspension_basis()`; keyword search uses `_extract_suspension_context()` instead of full text
+  - Step 3 (outside-153 basis): GATED behind `_has_suspension_basis()` — "民诉法其他条文" alone is not a suspension basis
+  - Step 4 (generic keyword fallback): GATED behind `_has_suspension_basis()`; uses scoped text
+- Modified `_classify_other_reason()` Priority 3: keyword search uses `_extract_suspension_context()` instead of full text
+- Modified `_classify_outside_153_type()` keyword fallback: same scoping
+
+### Important Decisions
+
+- Special article map (Step 0) and 153-system structural check (Step 1) are NOT gated — they work on structured legal basis data, not keyword matching
+- 157条第6项 alone is NOT sufficient to pass the gate; it must be accompanied by explicit suspension language in the judgment region. This reflects the legal reality that 157条 is a procedural-form basis, not a substantive suspension ground
+- Keyword scoping uses multiple extraction sources (judgment region, suspension paragraphs, article references) rather than a single regex — this provides better coverage while still excluding noise
+
+### Files Modified
+
+- `backend/services/reason_classifier.py` — +214/-39 lines
+
+### Tests / Checks
+
+- 24 function-level tests: ALL PASS (5 negative + 8 gate checks + 11 positive)
+- Negative samples (must return `unclassified`):
+  - N1: CPL art.171 (appeal fee / dismissal) → unclassified ✓
+  - N2: CPL art.204 (retrial) → unclassified ✓
+  - N3: CPL interpretation art.332 (second instance) → unclassified ✓
+  - N4: CPL art.148 (withdrawal) → unclassified ✓
+  - N5: CPL art.171+332 with 150§5 in party argument → unclassified ✓
+- Gate checks:
+  - 157 item 6 + "中止诉讼" in judgment → gate PASS ✓
+  - 157 item 6 + "驳回起诉" (no suspension) → gate FAIL ✓
+- Positive samples (must STILL work):
+  - P1: 153§5 → related_case ✓
+  - P2: 153§6 → other_153 ✓
+  - P3: 破产法 art.20 → other_153 (article map) ✓
+  - P4: 仲裁法 art.74 → other_153 (article map) ✓
+  - P5: 民间借贷规定 art.7 → related_case (article map) ✓
+  - P6: 民诉法解释 art.41 → other_153 (article map) ✓
+
+### Known Issues
+
+- Backfill needed: ~213 existing documents remain misclassified as `related_case` or `other_153` without 150/153 basis. Must backfill after testing on a small batch.
+- `item-6 short-circuit` issue in `_classify_other_reason()` mentioned in CLAUDE.md known issues is partially mitigated (keyword scoping reduces noise) but the root short-circuit logic is unchanged.
+
+### Next Recommended Step
+
+1. Manual testing: import 5-10 new documents (mix of suspension and non-suspension) via the app UI, verify classification
+2. Small-batch backfill test: re-classify 20 known misclassified documents, compare old vs new
+3. Full backfill after confirmation
+
+---
+
 ## 2026-05-23 - Phase 5: Manual Correction Module
 
 ### Goal
