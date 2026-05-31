@@ -34,6 +34,62 @@ def normalize_law_name(name: str | None) -> str:
     return n.strip()
 
 
+def _get_scope_case_ids(db: Session, scope: str) -> list[int]:
+    """Get case_id list for sample scope filtering."""
+    from models.legal_basis import LegalBasis as ScopeLB
+    from models.case_record import CaseRecord as ScopeCR
+    from models.document import Document as ScopeDoc
+    from models.batch import Batch as ScopeBat
+    import json, os
+
+    if scope == "all":
+        return []  # no filter
+
+    # Load article map for extended detection
+    map_path = os.path.join(os.path.dirname(__file__), "..", "services", "data", "suspension_article_map.json")
+    article_entries = []
+    if os.path.exists(map_path):
+        with open(map_path, "r", encoding="utf-8") as f:
+            amap = json.load(f)
+        for section in ("第五项_关联案件", "第六项_其他中止情形", "第二项_特殊映射"):
+            for label, entries in amap.get(section, {}).items():
+                article_entries.extend(entries)
+
+    # Core: documents with 150/153 in the 153 system
+    core_ids = set()
+    core_query = db.query(ScopeCR.case_id).join(
+        ScopeLB, ScopeCR.case_id == ScopeLB.case_id
+    ).filter(
+        ScopeLB.is_within_153_system == True,
+        ScopeLB.current_equivalent_article.in_(["150", "153"])
+    ).distinct().all()
+    core_ids = {r[0] for r in core_query}
+
+    if scope == "core":
+        return list(core_ids)
+
+    # Extended: add documents whose LegalBasis hits special article map (excluding already-core)
+    extended_ids = set()
+    if article_entries:
+        for entry in article_entries:
+            kw = entry.get("law_keyword", "")
+            art = entry.get("article", "")
+            if not kw or not art:
+                continue
+            rows = db.query(ScopeCR.case_id).join(
+                ScopeLB, ScopeCR.case_id == ScopeLB.case_id
+            ).filter(
+                ScopeLB.original_law_name.contains(kw),
+                ScopeLB.original_article_number == art
+            ).distinct().all()
+            for r in rows:
+                if r[0] not in core_ids:
+                    extended_ids.add(r[0])
+
+    all_scope_ids = core_ids | extended_ids
+    return list(all_scope_ids)
+
+
 def _apply_filters(query, db: Session, filters: dict):
     # Always join Document and Batch (inner join → excludes orphan records)
     from models.document import Document as DocFilter
@@ -42,17 +98,21 @@ def _apply_filters(query, db: Session, filters: dict):
                  .join(BatchFilter, DocFilter.batch_id == BatchFilter.batch_id)\
                  .filter(BatchFilter.deleted_at.is_(None))
 
-    core_only = filters.get("core_only") == "true"
-    if core_only:
-        from models.legal_basis import LegalBasis as LBCore
-        # Filter to documents that have at least one 150/153 article in the 153 system
-        core_ids = db.query(CaseRecord.case_id).join(
-            LBCore, CaseRecord.case_id == LBCore.case_id
-        ).filter(
-            LBCore.is_within_153_system == True,
-            LBCore.current_equivalent_article.in_(["150", "153"])
-        ).distinct()
-        query = query.filter(CaseRecord.case_id.in_(core_ids))
+    # Backward-compat: core_only=true → scope=core, core_only=false → scope=all
+    scope = filters.get("sample_scope", "")
+    if not scope:
+        core_only = filters.get("core_only", "")
+        if core_only == "true":
+            scope = "core"
+        elif core_only == "false":
+            scope = "all"
+        else:
+            scope = "core_plus_extended"  # default
+
+    if scope != "all":
+        scope_ids = _get_scope_case_ids(db, scope)
+        if scope_ids:
+            query = query.filter(CaseRecord.case_id.in_(scope_ids))
 
     if filters.get("batch_ids"):
         ids = [int(x) for x in filters["batch_ids"].split(",") if x.strip()]
@@ -112,7 +172,7 @@ def overview(
     primary_reason_code: str = "",
     tag: str = "",
     correction_status: str = "exclude_excluded",
-    core_only: str = "true",
+    sample_scope: str = "core_plus_extended",
     db: Session = Depends(get_db),
 ):
     filters = {k: v for k, v in locals().items() if v and k not in ("db", "batch_ids")}
@@ -202,20 +262,38 @@ def overview(
 
     total = base.count()
 
-    # Calculate core/excluded counts
+    # Scope counts
     all_filters = filters.copy()
-    all_filters.pop("core_only", None)
+    all_filters.pop("sample_scope", None)
     base_all = db.query(CaseRecord)
     base_all = _apply_filters(base_all, db, all_filters)
     total_doc_count = base_all.distinct().count()
-    core_doc_count = total
-    excluded_doc_count = total_doc_count - core_doc_count
+
+    # Core count
+    core_filters = all_filters.copy()
+    core_filters["sample_scope"] = "core"
+    base_core = db.query(CaseRecord)
+    base_core = _apply_filters(base_core, db, core_filters)
+    core_doc_count = base_core.distinct().count()
+
+    # Core+extended count
+    cpe_filters = all_filters.copy()
+    cpe_filters["sample_scope"] = "core_plus_extended"
+    base_cpe = db.query(CaseRecord)
+    base_cpe = _apply_filters(base_cpe, db, cpe_filters)
+    cpe_doc_count = base_cpe.distinct().count()
+
+    extended_doc_count = cpe_doc_count - core_doc_count
+    excluded_doc_count = total_doc_count - cpe_doc_count
+    current_scope_doc_count = total
 
     return {
         "total": total,
         "total_doc_count": total_doc_count,
         "core_doc_count": core_doc_count,
+        "extended_doc_count": extended_doc_count,
         "excluded_doc_count": excluded_doc_count,
+        "current_scope_doc_count": current_scope_doc_count,
         "year_stats": year_stats,
         "reason_stats": reason_stats,
         "related_case_stats": related_stats,
@@ -288,7 +366,8 @@ def custom_stats(body: dict, db: Session = Depends(get_db)):
 def legal_basis_stats(
     batch_ids: str = "",
     correction_status: str = "exclude_excluded",
-    core_only: str = "true",
+    core_only: str = "",
+    sample_scope: str = "core_plus_extended",
     db: Session = Depends(get_db),
 ):
     from models.document import Document as DocLB
@@ -300,15 +379,13 @@ def legal_basis_stats(
         .join(BatLB, DocLB.batch_id == BatLB.batch_id)\
         .filter(BatLB.deleted_at.is_(None))
 
-    if core_only == "true":
-        from models.legal_basis import LegalBasis as LBCore
-        core_ids = db.query(CaseRecord.case_id).join(
-            LBCore, CaseRecord.case_id == LBCore.case_id
-        ).filter(
-            LBCore.is_within_153_system == True,
-            LBCore.current_equivalent_article.in_(["150", "153"])
-        ).distinct()
-        base = base.filter(CaseRecord.case_id.in_(core_ids))
+    # Backward-compat: map core_only to sample_scope if sample_scope not provided
+    if not sample_scope and core_only:
+        sample_scope = "core" if core_only == "true" else "all"
+    if sample_scope != "all":
+        scope_ids = _get_scope_case_ids(db, sample_scope)
+        if scope_ids:
+            base = base.filter(CaseRecord.case_id.in_(scope_ids))
 
     if batch_ids:
         ids = [int(x) for x in batch_ids.split(",") if x.strip()]

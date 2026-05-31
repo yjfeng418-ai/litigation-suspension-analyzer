@@ -19,7 +19,9 @@ interface StatsData {
   total: number;
   total_doc_count: number;
   core_doc_count: number;
+  extended_doc_count: number;
   excluded_doc_count: number;
+  current_scope_doc_count: number;
   year_stats: StatItem[];
   reason_stats: StatItem[];
   related_case_stats: StatItem[];
@@ -155,7 +157,7 @@ export default function Dashboard() {
 
   const [legalBasis, setLegalBasis] = useState<LegalBasisData | null>(null);
   const [lbShowAll, setLbShowAll] = useState(false);
-  const [coreOnly, setCoreOnly] = useState(true);
+  const [sampleScope, setSampleScope] = useState<'core' | 'core_plus_extended' | 'all'>('core_plus_extended');
   const [customField1, setCustomField1] = useState('court_region');
   const [customField2, setCustomField2] = useState('');
   const [customChartOption, setCustomChartOption] = useState<any>(null);
@@ -163,22 +165,22 @@ export default function Dashboard() {
   const fetchData = useCallback(() => {
     const params = new URLSearchParams();
     Object.entries(filters).forEach(([k, v]) => { if (v) params.append(k, v); });
-    params.append('core_only', coreOnly ? 'true' : 'false');
+    params.append('sample_scope', sampleScope);
     api.get(`/statistics/overview?${params.toString()}`).then((res) => {
       setData(res.data);
       setLoading(false);
     });
-  }, [filters, coreOnly]);
+  }, [filters, sampleScope]);
 
   useEffect(() => {
     api.get('/statistics/filter-values').then((res) => setFilterValues(res.data));
     fetchData();
     const lbParams = new URLSearchParams();
     Object.entries(filters).forEach(([k, v]) => { if (v) lbParams.append(k, v); });
-    lbParams.append('core_only', coreOnly ? 'true' : 'false');
+    lbParams.append('sample_scope', sampleScope);
     api.get(`/statistics/legal-basis?${lbParams.toString()}`).then((res) => setLegalBasis(res.data))
       .catch(() => setLegalBasis(null));
-  }, [fetchData, filters, coreOnly]);
+  }, [fetchData, filters, sampleScope]);
 
   const handleFilterChange = (key: string, value: string) => {
     setFilters(prev => {
@@ -225,17 +227,26 @@ export default function Dashboard() {
       <p>
         <Link to="/">返回首页</Link>
         {' | '}
-        <label style={{ cursor: 'pointer', fontSize: '0.95em' }}>
-          <input type="checkbox" checked={coreOnly}
-            onChange={e => setCoreOnly(e.target.checked)}
-            style={{ marginRight: 4 }} />
-          仅统计诉讼中止核心样本（民诉法第150/153条）
+        <label style={{ fontSize: '0.95em', marginRight: 8 }}>
+          统计范围：
+          <select value={sampleScope} onChange={e => setSampleScope(e.target.value as any)}
+            style={{ marginLeft: 4, fontSize: '0.9em' }}>
+            <option value="core">仅核心样本</option>
+            <option value="core_plus_extended">核心 + 扩展样本</option>
+            <option value="all">全部文书</option>
+          </select>
         </label>
       </p>
-      <p style={{ fontSize: '0.9em', color: '#666' }}>
-        文书总数: {data.total_doc_count ?? data.total} |
-        进入统计: <strong>{data.core_doc_count ?? data.total}</strong> |
-        排除: {data.excluded_doc_count ?? 0}
+      <p style={{ fontSize: '0.85em', color: '#666', lineHeight: 1.6 }}>
+        全部文书: {data.total_doc_count ?? data.total} |
+        核心样本: {data.core_doc_count ?? 0} |
+        扩展样本: {data.extended_doc_count ?? 0} |
+        排除: {data.excluded_doc_count ?? 0} |
+        当前进入统计: <strong>{data.current_scope_doc_count ?? data.total}</strong>
+        <br />
+        <span style={{ fontSize: '0.8em' }}>
+          扩展样本指未直接引用民诉法第150/153条，但命中特殊中止法条映射表的文书；其仅在中止原因分类中等效纳入153条体系，法律依据统计仍保留真实引用法条。
+        </span>
       </p>
 
       {/* Filter Bar */}

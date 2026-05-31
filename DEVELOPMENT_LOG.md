@@ -246,6 +246,49 @@ Rename tool to "民事诉讼中止制度分析工具", improve homepage layout w
 
 ---
 
+## 2026-06-01 - Feat: Core/Extended/All Sample Scope Toggle
+
+### Goal
+
+Replace binary core_only with three-way scope selector: core (150/153 direct), core_plus_extended (+special article map), all.
+
+### Completed
+
+- Replaced `core_only` boolean with `sample_scope` (core/core_plus_extended/all) in statistics.py
+- Added `_get_scope_case_ids()` leveraging suspension_article_map.json for extended detection
+- Backward-compatible: old `core_only=true/false` mapped to new enum
+- Dashboard: three-way select dropdown replacing checkbox, with scope counts and explanation
+- Legal-basis endpoint also respects sample_scope
+
+### Files Modified
+
+- `backend/routers/statistics.py`
+- `frontend/src/pages/Dashboard.tsx`
+
+### Tests / Checks
+
+- core: 82 docs → vs core_plus_extended: 85 docs (+3 extended) ✓
+- Build: 0 errors ✓
+
+---
+
+## 2026-05-29 - Backfill: Full Reclassification with Special Article Map
+
+### Goal
+
+Recompute suspension reason primary classification and drilldown labels for all 638 documents using the new article-mapping rules.
+
+### Results
+
+- 638 documents processed, 590 changed, 0 unchanged
+- Item 5 (related_case): 223 → 刑事诉讼=69, 行政先决=5, 无法识别=149
+- Item 6 (other_153): 187 → 破产=20, 管辖尚未确定=6, 其他=161, 仲裁=0
+- Old labels leaked: 0
+- New imports (15 docs) also tested: all mappings correct
+- 仲裁法74→仲裁, 民诉法解释41→管辖未确定, 民间借贷7→刑事诉讼 all verified
+
+---
+
 ## 2026-05-29 - Bugfix: Flexible Application Subject Detection
 
 ### Goal
