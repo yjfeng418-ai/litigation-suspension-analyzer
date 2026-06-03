@@ -7,6 +7,7 @@ interface StatItem {
   name: string;
   value: number;
   code?: string;
+  ratio?: number;
 }
 
 interface CrossData {
@@ -32,6 +33,7 @@ interface StatsData {
   procedure_stage_stats: StatItem[];
   applicant_stats: StatItem[];
   tag_stats: StatItem[];
+  other_kw_breakdown?: StatItem[];
 }
 
 interface LegalBasisItem {
@@ -294,37 +296,6 @@ export default function Dashboard() {
         <div style={{ border: '1px solid #eee', padding: 4 }}>
           <ChartBox option={pieOption(data.reason_stats, '中止事由一级分类')} deps={[data]} />
         </div>
-        {data.tag_stats.length > 0 && (
-          <div style={{ border: '1px solid #eee', padding: 4 }}>
-            <ChartBox option={pieOption(data.tag_stats, '辅助标签出现次数分布（补充统计）')} deps={[data]} />
-            <p style={{ fontSize: '0.8em', color: '#666', margin: '4px 0 2px' }}>
-              说明：本图统计的是主要中止原因之外的辅助标签出现次数。一份文书可能包含多个辅助标签，因此各标签占比不等同于文书占比。
-            </p>
-            <table style={{ fontSize: '0.8em', borderCollapse: 'collapse', marginTop: 4, width: '100%' }}>
-              <thead>
-                <tr style={{ background: '#f0f0f0' }}>
-                  <th style={{ border: '1px solid #ddd', padding: '2px 6px', textAlign: 'left' }}>标签名称</th>
-                  <th style={{ border: '1px solid #ddd', padding: '2px 6px', textAlign: 'right' }}>出现次数</th>
-                  <th style={{ border: '1px solid #ddd', padding: '2px 6px', textAlign: 'right' }}>占比</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.tag_stats.map((t) => {
-                  const total = data.tag_stats.reduce((s, x) => s + x.value, 0);
-                  return (
-                    <tr key={t.name}>
-                      <td style={{ border: '1px solid #eee', padding: '2px 6px' }}>{t.name}</td>
-                      <td style={{ border: '1px solid #eee', padding: '2px 6px', textAlign: 'right' }}>{t.value}</td>
-                      <td style={{ border: '1px solid #eee', padding: '2px 6px', textAlign: 'right' }}>
-                        {total > 0 ? (t.value / total * 100).toFixed(1) + '%' : '-'}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
         {data.related_case_stats.length > 0 && (
           <div style={{ border: '1px solid #eee', padding: 4 }}>
             <ChartBox option={pieOption(data.related_case_stats, '▸ 关联案件类型（下钻）')} deps={[data]} />
@@ -335,6 +306,39 @@ export default function Dashboard() {
             <ChartBox option={pieOption(data.other_reason_stats, '▸ 其他中止情形（下钻）')} deps={[data]} />
           </div>
         )}
+        {data.other_kw_breakdown && data.other_kw_breakdown.length > 0 && (() => {
+          const totalDocs = Math.max(...data.other_kw_breakdown.map(i => i.value), 1);
+          return (
+            <div style={{ border: '1px solid #eee', padding: 4 }}>
+              <ChartBox option={{
+                title: { text: '▸ 其他中止情形—关键词拆解', left: 'center', textStyle: { fontSize: 13 } },
+                tooltip: { trigger: 'axis', formatter: (p: any) => {
+                  const item = p[0]?.data;
+                  return `${item?.name}<br/>命中文书数: ${item?.value}<br/>占比: ${(item?.ratio * 100).toFixed(1)}%`;
+                }},
+                xAxis: { type: 'value', name: '命中文书数', axisLabel: { margin: 8 } },
+                yAxis: { type: 'category', data: data.other_kw_breakdown!.map(i => i.name).reverse(), axisLabel: { fontSize: 10 } },
+                series: [{
+                  type: 'bar', barMaxWidth: 20,
+                  data: data.other_kw_breakdown!.map(i => ({
+                    value: i.value, name: i.name, ratio: i.ratio,
+                    itemStyle: i.name === '未命中关键词' ? { color: '#ccc' } : undefined,
+                  })).reverse(),
+                  label: { show: true, position: 'right', fontSize: 9,
+                    formatter: (p: any) => {
+                      const r2 = p.data?.ratio ?? (p.value / totalDocs);
+                      return `${p.value} (${(r2 * 100).toFixed(1)}%)`;
+                    }
+                  },
+                }],
+                grid: { bottom: 30, top: 50, left: 10, right: 80, containLabel: true },
+              }} height={Math.max(250, (data.other_kw_breakdown!.length || 0) * 36 + 80)} deps={[data]} />
+              <p style={{ fontSize: '0.78em', color: '#666', margin: '4px 0 2px' }}>
+                说明：统计范围为"其他应当中止诉讼的情形"中标记为"其他"的文书。一份文书可能命中多个关键词类别，因此各项占比之和可能超过 100%。未命中关键词表示中止理由上下文中未匹配到上述任一类关键词。
+              </p>
+            </div>
+          );
+        })()}
         <div style={{ border: '1px solid #eee', padding: 4 }}>
           <ChartBox option={pieOption(data.document_type_stats, '裁定结果（文书类型）')} deps={[data]} />
         </div>

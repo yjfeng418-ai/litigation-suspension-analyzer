@@ -187,7 +187,25 @@ def _extract_suspension_context(text: str) -> str:
 
         # Include paragraphs that explicitly mention suspension ruling
         if re.search(r'中止诉讼|中止审理|本案中止', para):
-            parts.append(para)
+            # Strip party-info lines (法定代表人/委托代理人/住所地 etc.)
+            # that bleed into the captured paragraph from the document header.
+            clean_lines = []
+            for line in para.split('\n'):
+                line_s = line.strip()
+                if not line_s:
+                    continue
+                # Skip pure party-info / header lines
+                if re.match(r'^.{0,8}(?:原告|被告|第三人|申请人|被申请人|'
+                            r'上诉人|被上诉人|再审申请人|异议人)'
+                            r'[：:．.\s]', line_s):
+                    continue
+                if re.match(r'^(?:法定代表人|委托诉讼代理人|委托代理人|'
+                            r'负责人|统一社会信用代码|住所地|住址|执行董事|'
+                            r'董事长|总经理|经理)[：:\s]', line_s):
+                    continue
+                clean_lines.append(line_s)
+            if clean_lines:
+                parts.append('\n'.join(clean_lines))
 
     # ── Source 3: Sentences near 150 / 153 article references ──
     # Catches the suspension-reason discussion that might not use the exact
@@ -249,6 +267,28 @@ def classify_reason(
             sub = _classify_other_reason(legal_bases, text)
             result["secondary_reason"] = _normalize_drilldown("other_153", sub["name"])
             result["confidence_score"] += sub["confidence"] * 0.2
+
+            # Upgrade to force_majeure (item 4) when suspension context
+            # shows clear force majeure / epidemic / natural disaster signals.
+            # ONLY when the drilldown is "其他" (unspecific) — never override
+            # a concrete drilldown like 证券纠纷代表人诉讼/破产/仲裁 etc.
+            if sub["name"] == "其他":
+                scoped = _extract_suspension_context(text)
+                fm_search = scoped if scoped else text
+                fm_kws = [
+                    r"疫情", r"新冠", r"防疫", r"隔离", r"封控",
+                    r"不可抗力", r"自然灾害", r"地震", r"洪水", r"台风",
+                    r"突发公共卫生", r"客观原因.{0,10}不能参加诉讼",
+                    r"不可抗拒",
+                ]
+                for kw in fm_kws:
+                    if re.search(kw, fm_search):
+                        fm_reason = KW["primary_reasons"]["4"]
+                        result["primary_reason"] = fm_reason["name"]
+                        result["primary_reason_code"] = fm_reason["code"]
+                        result["confidence_score"] = 0.55
+                        result["secondary_reason"] = None
+                        break
 
         elif primary["code"] == "outside_153":
             sub = _classify_outside_153_type(legal_bases, text)
@@ -648,15 +688,29 @@ def _classify_other_reason(legal_bases: list[dict], text: str) -> dict:
             if mapped and mapped != "其他":
                 return {"name": mapped, "confidence": 0.9}
 
-    # Priority 2: If item-6 was matched but no specific mapping, mark as 其他
+    # Priority 2: Keyword-based specific type detection in suspension context.
+    # These match factual patterns within item-6 that should be surfaced
+    # as distinct drilldown labels even when the judge cited bare 153-1-6.
+    scoped = _extract_suspension_context(text)
+    search_text = scoped if scoped else text
+
+    # 2a: 证券纠纷代表人诉讼
+    if re.search(r"证券.{0,10}(?:纠纷|欺诈|虚假|内幕)", search_text) \
+       or re.search(r"代表人诉讼", search_text):
+        return {"name": "证券纠纷代表人诉讼", "confidence": 0.78}
+
+    # 2b: 管辖权尚未确定
+    if re.search(r"管辖权异议|管辖争议|管辖待定|指定管辖|移送管辖"
+                 r"|报请.{0,10}指定管辖|管辖.{0,5}尚未确定", search_text):
+        return {"name": "管辖尚未确定", "confidence": 0.78}
+
+    # Priority 3: If item-6 was matched but no specific mapping, mark as 其他
     # (structural — based on legal basis data)
     for lb in legal_bases:
         if lb.get("is_within_153_system") and lb.get("current_equivalent_item") == "6":
             return {"name": "其他", "confidence": 0.6}
 
-    # Priority 3: Keyword-based extraction — SCOPED to suspension context
-    scoped = _extract_suspension_context(text)
-    search_text = scoped if scoped else text
+    # Priority 4: Keyword-based extraction — SCOPED to suspension context
     scores: dict[str, int] = {}
     for name, info in KW.get("other_reasons", {}).items():
         score = 0

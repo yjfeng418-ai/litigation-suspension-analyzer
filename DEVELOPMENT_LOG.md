@@ -213,6 +213,57 @@ Fix 235 of 299 `related_case` documents showing "无法识别" in drilldown — 
 
 ---
 
+## 2026-06-03 - Feat: Keyword Breakdown Chart for Other Suspension Reasons
+
+### Goal
+
+Add a supplementary keyword-breakdown chart that explains what the "其他" category within "other_153（其他应当中止诉讼的情形）" actually contains.  The existing drilldown shows "其他" as a dominant category (~82%), which is uninformative.  This breakdown scans suspension-context text for five keyword categories WITHOUT modifying the database classification.
+
+### Completed
+
+- Added `_OTHER_KW_CATEGORIES` in `statistics.py`: 5 keyword categories with regex patterns:
+  1. 鉴定 / 评估 / 审计 (鉴定, 司法鉴定, 评估, 审计, 造价鉴定, 笔迹鉴定, 工程造价, 检测)
+  2. 和解 / 调解 / 履行中 (和解, 调解, 协商, 履行中, 正在履行, 达成协议, 分期履行, 调解协议)
+  3. 疫情 / 不可抗力 / 客观障碍 (疫情, 新冠, 防疫, 隔离, 封控, 不可抗力, 自然灾害, 客观原因)
+  4. 等待其他程序处理 (另行处理, 相关程序, 其他程序, 待处理, 尚未处理完毕, 结果确定后)
+  5. 主体或权利状态待定 (主体资格, 权利状态, 权属, 继承人, 法定代表人, 清算组, 管理人)
+- Added `_compute_other_kw_breakdown()`: scopes keyword search via `_extract_suspension_context()` from `reason_classifier.py`, supports multi-label counting (one document may match multiple categories)
+- Added `other_kw_breakdown` field to `/api/statistics/overview` response
+- Added horizontal bar chart "其他中止情形—关键词拆解" in Dashboard, placed directly below the existing "其他中止情形（下钻）" chart
+- Chart respects `sample_scope` filter (syncs with core/core_plus_extended/all toggle)
+- "未命中关键词" shown in gray; explanation note below chart
+
+### Files Modified
+
+- `backend/routers/statistics.py` — +90 lines (_OTHER_KW_CATEGORIES, _compute_other_kw_breakdown, import _extract_suspension_context)
+- `frontend/src/pages/Dashboard.tsx` — +28 lines (new chart, StatItem.ratio field)
+
+### Important Decisions
+
+- Reuses `_extract_suspension_context()` from `reason_classifier.py` for scoping — keyword search is limited to suspension-relevant text portions, not full document
+- Multi-label counting: one document may match multiple keyword categories, so percentage sums may exceed 100%.  This is documented in the chart note.
+- "未命中关键词" counts documents where NONE of the five categories matched in the scoped text
+- No database changes, no backfill, no modification to formal classification
+
+### Tests / Checks
+
+- Backend API: `other_kw_breakdown` returns 5 items for `sample_scope=all`
+  - 主体或权利状态待定: 21 (51.2%)
+  - 未命中关键词: 16 (39.0%)
+  - 鉴定 / 评估 / 审计: 8 (19.5%)
+  - 和解 / 调解 / 履行中: 4 (9.8%)
+  - 疫情 / 不可抗力 / 客观障碍: 2 (4.9%)
+- Scope filtering: core and core_plus_extended return same breakdown (51 total hits, 5 categories)
+- TypeScript: 0 errors
+- Frontend build: passed (0 errors)
+- Database: unchanged
+
+### Next Recommended Step
+
+Review the keyword categories and adjust patterns based on manual spot-checking of 未命中关键词 documents.
+
+---
+
 ## 2026-05-23 - Phase 5: Manual Correction Module
 
 ### Goal

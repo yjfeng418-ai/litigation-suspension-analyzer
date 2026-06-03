@@ -1,4 +1,6 @@
 import re
+import os
+import sys
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -12,7 +14,111 @@ from models.suspension_reason import SuspensionReason
 from models.tag import Tag
 from models.legal_basis import LegalBasis
 
+# Import suspension-context extractor for keyword breakdown
+_sys_services = os.path.join(os.path.dirname(__file__), "..", "services")
+if _sys_services not in sys.path:
+    sys.path.insert(0, _sys_services)
+from reason_classifier import _extract_suspension_context
+
 router = APIRouter(prefix="/api/statistics", tags=["statistics"])
+
+
+# ───── Keyword categories for "other_153 / 其他" breakdown ─────
+# Scoped to _extract_suspension_context() — not full text.
+# Categories are based on frequency analysis of 41 core+extended docs.
+_OTHER_KW_CATEGORIES: list[tuple[str, list[str]]] = [
+    ("鉴定 / 评估 / 审计", [
+        r"鉴定", r"司法鉴定", r"评估", r"审计",
+        r"造价鉴定", r"笔迹鉴定", r"工程造价", r"检测", r"鉴定意见",
+    ]),
+    ("继承人 / 遗产继承", [
+        r"继承人", r"继承", r"遗产", r"遗嘱继承", r"法定继承", r"等待继承人",
+    ]),
+    ("送达障碍 / 下落不明", [
+        r"送达", r"公告送达", r"域外送达", r"涉外送达",
+        r"无法送达", r"送达不能", r"下落不明", r"地址不明",
+    ]),
+    ("和解 / 调解 / 协商", [
+        r"和解", r"调解", r"协商", r"和解协议", r"调解协议",
+        r"庭外和解", r"执行和解", r"调解中", r"和解中",
+    ]),
+    ("履行安排 / 分期履行", [
+        r"履行中", r"履行安排", r"分期履行", r"正在履行", r"达成协议",
+    ]),
+    ("权属 / 权利状态争议", [
+        r"权属", r"权利状态", r"权利归属", r"权利人", r"所有权", r"股权",
+    ]),
+    ("疫情 / 不可抗力 / 自然灾害", [
+        r"疫情", r"新冠", r"防疫", r"隔离", r"封控",
+        r"不可抗力", r"自然灾害", r"地震", r"洪水", r"台风",
+        r"突发公共卫生", r"客观原因", r"无法参加诉讼", r"不可抗拒",
+    ]),
+    ("主体资格 / 当事人变动", [
+        r"主体资格", r"当事人资格", r"诉讼主体",
+        r"当事人变更", r"变更当事人", r"追加当事人",
+        r"当事人死亡", r"一方死亡",
+        r"权利义务承受", r"权利承受", r"义务承受", r"承受人", r"诉讼承担",
+        r"清算组", r"清算", r"管理人", r"破产管理人",
+    ]),
+]
+
+
+def _compute_other_kw_breakdown(
+    db: Session,
+    case_ids: list[int],
+) -> list[dict]:
+    """Count keyword hits per category in other_153/其他 documents.
+
+    Uses _extract_suspension_context() to scope keyword search.
+    Multi-label: one document may match multiple categories.
+    """
+    if not case_ids:
+        return []
+
+    doc_map: dict[int, str] = {}
+    for cid in case_ids:
+        cr = db.query(CaseRecord).filter(CaseRecord.case_id == cid).first()
+        if cr:
+            doc = db.query(Document).filter(Document.document_id == cr.document_id).first()
+            if doc and doc.original_text:
+                doc_map[cid] = doc.original_text
+
+    total_docs = len(doc_map)
+    if total_docs == 0:
+        return []
+
+    counts: dict[str, int] = {cat: 0 for cat, _ in _OTHER_KW_CATEGORIES}
+    counts["未命中关键词"] = 0
+
+    for cid, text in doc_map.items():
+        scoped = _extract_suspension_context(text)
+        search_text = scoped if scoped else text
+        matched_any = False
+        for cat, kws in _OTHER_KW_CATEGORIES:
+            for kw in kws:
+                if re.search(kw, search_text):
+                    counts[cat] += 1
+                    matched_any = True
+                    break
+        if not matched_any:
+            counts["未命中关键词"] += 1
+
+    # Build response sorted by count desc
+    result: list[dict] = []
+    for cat, _ in _OTHER_KW_CATEGORIES:
+        if counts[cat] > 0:
+            result.append({
+                "name": cat,
+                "value": counts[cat],
+                "ratio": round(counts[cat] / total_docs, 3),
+            })
+    result.append({
+        "name": "未命中关键词",
+        "value": counts["未命中关键词"],
+        "ratio": round(counts["未命中关键词"] / total_docs, 3),
+    })
+    result.sort(key=lambda x: -x["value"])
+    return result
 
 
 def normalize_law_name(name: str | None) -> str:
@@ -215,6 +321,14 @@ def overview(
     ).group_by(SuspensionReason.secondary_reason).all()
     other_stats = [{"name": r[0] or "未分类", "value": r[1]} for r in other_rows]
 
+    # Keyword breakdown for "other_153 / 其他"
+    other_kw_base = base.join(SuspensionReason, CaseRecord.case_id == SuspensionReason.case_id).filter(
+        SuspensionReason.primary_reason_code == "other_153",
+        SuspensionReason.secondary_reason == "其他",
+    )
+    other_kw_ids = [r[0] for r in other_kw_base.with_entities(CaseRecord.case_id).all()]
+    other_kw_breakdown = _compute_other_kw_breakdown(db, other_kw_ids)
+
     # Region stats
     region_rows = base.with_entities(CaseRecord.court_region, func.count()).group_by(CaseRecord.court_region).order_by(func.count().desc()).all()
     region_stats = [{"name": r[0] or "地区不明", "value": r[1]} for r in region_rows]
@@ -304,6 +418,7 @@ def overview(
         "procedure_stage_stats": stage_stats,
         "applicant_stats": applicant_stats,
         "tag_stats": tag_stats,
+        "other_kw_breakdown": other_kw_breakdown,
     }
 
 
