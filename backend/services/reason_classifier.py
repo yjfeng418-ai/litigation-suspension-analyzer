@@ -428,44 +428,173 @@ def _classify_primary(legal_bases: list[dict], text: str) -> dict:
     return {"name": None, "code": "unclassified", "confidence": 0.0}
 
 
-def _extract_related_case_scope(text: str) -> str:
-    """Extract paragraphs around suspension-related-case indicators. Uses re.S for cross-line."""
-    patterns = [
-        r"本案.{0,80}(?:必须|需).{0,50}(?:以.{0,30}(?:审理|处理|侦查).{0,30}(?:结果|结论)为|依据)",
-        r"(?:基本案件事实|案件基本事实).{0,30}必须.{0,50}依据",
-        r"(?:另案|另一案|刑事.{0,5}案件?|行政.{0,5}案件?|破产.{0,5}程序|执行.{0,5}程序).{0,30}(?:尚未|未).{0,10}(?:审结|结案|终结|处理完毕)",
-        r"(?:公安|刑警|派出).{0,20}(?:报案|立案|侦查|受案)",
-        r"(?:报案|受案回执|立案侦查|涉嫌犯罪|被诈骗)",
-        r"中止.{0,5}(?:事由|理由|原因)",
-        r"第一(?:款|百五十三条.{0,5}第五项)",
-    ]
-    for pat in patterns:
-        m = re.search(pat, text, flags=re.S)
-        if m:
-            start = max(0, m.start() - 300)
-            end = min(len(text), m.end() + 300)
-            return text[start:end]
+# ───── Case number patterns for related-case type detection ─────
+# These patterns match standard Chinese court case numbers within scope only.
+#   (2025)鲁0303民初13062号
+#   (2019)最高法民终2046号
+#   刑初/刑终/刑再/刑申/刑抗 → 刑事诉讼
+#   行初/行终/行再/行申/行赔/行审 → 行政先决
+#   民初/民终/民再/民申/民辖/民特/民督/民撤/民抗 → 民事案件
+_CIVIL_CASE_PAT = re.compile(
+    r"[（(]\d{4}[）)].{0,10}(?:民事|民初|民终|民再|民申|民辖|民特|民督|民撤|民抗)"
+)
+_CRIMINAL_CASE_PAT = re.compile(
+    r"[（(]\d{4}[）)].{0,10}(?:刑事|刑初|刑终|刑再|刑申|刑抗)"
+)
+_ADMIN_CASE_PAT = re.compile(
+    r"[（(]\d{4}[）)].{0,10}(?:行政|行初|行终|行再|行申|行赔|行审)"
+)
 
-    # Fallback: search for Chinese numeral 153 or article-5 indicators
-    fallback_pats = [
-        r"第一百五十三条.{0,10}第.{0,2}五项",
-        r"第153条.{0,10}第.{0,2}5项",
+# Keywords that are common in civil case references (not 民事诉讼法)
+_CIVIL_CASE_KWS = [
+    r"另案民事诉讼", r"另一.{0,3}民事案件", r"民事案件.{0,5}尚未审结",
+    r"另一种民事诉讼", r"民事另案", r"另案.{0,5}民事",
+    r"民初", r"民终", r"民再", r"民申",
+]
+
+# Keywords for criminal context in scope
+_CRIMINAL_KWS = [
+    r"刑事案件", r"刑事诉讼", r"刑事侦查", r"刑事立案",
+    r"公安机关", r"公安局", r"刑警队", r"派出所",
+    r"报案", r"受案回执", r"立案侦查",
+    r"涉嫌犯罪", r"被诈骗", r"诈骗", r"犯罪嫌疑人",
+    r"检察院", r"人民检察院", r"公诉",
+    r"刑事判决", r"刑事裁定", r"刑事诉讼法",
+    r"刑初", r"刑终", r"刑再",
+]
+
+# Keywords for administrative context in scope
+_ADMIN_KWS = [
+    r"行政案件", r"行政诉讼", r"行政机关", r"行政处理", r"行政复议",
+    r"行政程序", r"行政决定", r"行政处罚", r"行政裁决",
+    r"反垄断执法", r"反垄断调查",
+    r"行初", r"行终", r"行再",
+]
+
+
+def _extract_related_case_scope(text: str) -> str:
+    """Extract text portions relevant to related-case type classification.
+
+    Uses sentence/paragraph-based approach instead of fixed-width regex,
+    because real judgment documents inject long case numbers, party names,
+    and court names between the key terms.
+
+    Strategy:
+      1. Split into sentences (by 。；\n) and scan for related-case indicators.
+      2. Collect indicator-bearing sentences + their immediate neighbours.
+      3. Fallback: search near 153-1-5 / 150-1-5 article references.
+
+    Does NOT fall back to full text.
+    """
+    if not text:
+        return ""
+
+    # ── Pass 1: Sentence-level scan ──
+    # Break text into sentence units
+    sentences = re.split(r'(?<=[。；\n])', text)
+    sentences = [s.strip() for s in sentences if s.strip() and len(s.strip()) >= 6]
+
+    # Related-case indicator words
+    indicator_kws = [
+        r"以.{0,20}(?:审理|处理|裁判|判决|侦查|调查|诉讼|程序).{0,10}"
+        r"(?:结果|结论|报告|决定|裁决).{0,5}为.{0,3}(?:依据|前提|条件)",
+        r"以.{0,5}(?:审理结果|裁判结果|处理结果|调查结果|侦查结论).{0,5}"
+        r"(?:为依据|为前提)",
+        r"(?:审理结果|裁判结果|处理结果|调查结果).{0,5}(?:为依据|为前提)",
+        r"(?:以|根据|依据|待|等待|需待|须以).{0,20}"
+        r"(?:另案|另一案|该案|相关案件|刑事案件|民事案件|行政案件).{0,20}"
+        r"(?:审理|处理|判决|裁判|程序|审结|结案|调查|侦查)",
+        r"(?:尚未|未|待).{0,10}(?:审结|结案|终结|处理完毕|审理终结)",
+        r"(?:另案|另一案|该案|相关案件).{0,20}(?:尚未|未|待|等待).{0,5}(?:审结|结案|审理)",
+        r"(?:另案|另一案).{0,5}(?:审理|诉讼|处理|程序)",
+        r"本案.{0,20}必须.{0,10}以.{0,10}(?:审理|处理).{0,10}结果",
+        r"本案.{0,15}以.{0,5}为(?:依据|前提)",
+        r"本案.{0,15}(?:依据|前提).{0,5}是",
+        r"第.{0,3}150条.{0,10}第.{0,2}[五5]项",
+        r"第.{0,3}153条.{0,10}第.{0,2}[五5]项",
+        r"第一百五十条.{0,10}第.{0,2}[五5]项",
+        r"第一百五十三条.{0,10}第.{0,2}[五5]项",
         r"第一款第五项",
-        r"本案必须以",
         r"基本案件事实必须以",
+        r"本案必须以",
+        r"需(?:以|待|等待|根据).{0,30}结果",
+        r"(?:立案|受案|报案|侦查|涉嫌).{0,5}(?:侦查|调查)",
     ]
-    for pat in fallback_pats:
-        m = re.search(pat, text, flags=re.S)
-        if m:
-            start = max(0, m.start() - 300)
-            end = min(len(text), m.end() + 300)
-            return text[start:end]
+
+    indicator_indices: set[int] = set()
+    for i, sent in enumerate(sentences):
+        # Skip headers, case info, signatures
+        if re.match(r'^[\s　]*(?:[A-Za-z0-9\-〔〕(（]'
+                    r'|书记员|审判员|审判长|人民陪审员|本件|扫一)', sent):
+            continue
+        if re.match(r'^.{0,10}(?:人民法院|中级|高级|最高|基层)', sent):
+            continue
+        for kw in indicator_kws:
+            if re.search(kw, sent):
+                indicator_indices.add(i)
+                break
+
+    if indicator_indices:
+        # Collect indicator sentences + 1 neighbour on each side
+        collected: list[int] = set()
+        for idx in indicator_indices:
+            for delta in (-1, 0, 1):
+                nb = idx + delta
+                if 0 <= nb < len(sentences):
+                    collected.add(nb)
+        parts = [sentences[i] for i in sorted(collected)]
+        scope = '\n'.join(parts)
+        if len(scope) >= 20:
+            return scope
+
+    # ── Pass 2: Article-153 / article-150 direct reference ──
+    # Some documents cite the article but don't use the standard phrasing.
+    art_refs = list(re.finditer(
+        r'第.{0,3}(?:150|153)条.{0,10}第.{0,2}[五5]项'
+        r'|第一百五十条.{0,10}第.{0,2}[五5]项'
+        r'|第一百五十三条.{0,10}第.{0,2}[五5]项'
+        r'|第一款第五项',
+        text
+    ))
+    if art_refs:
+        parts = []
+        for m in art_refs[:3]:
+            start = max(0, m.start() - 200)
+            end = min(len(text), m.end() + 200)
+            parts.append(text[start:end])
+        return '\n'.join(parts)
+
+    # ── Pass 3: Broad indicator sentence search ──
+    # Last resort within scope: sentences containing "中止" + "案" nearby
+    for sent in sentences:
+        if re.search(r'中止.{0,10}(?:事由|理由|原因)', sent):
+            return sent
+    for sent in sentences:
+        if re.search(r'中止.{0,20}案', sent):
+            return sent
 
     return ""
 
 
 def _classify_related_case_type(legal_bases: list[dict], text: str) -> dict:
-    # Priority 1: Check article map first
+    """Classify the TYPE of related case for item-5 drilldown.
+
+    Allowed outputs (normalized via _ITEM5_NORMALIZE):
+      - 民事案件
+      - 刑事诉讼
+      - 行政先决
+      - 无法识别
+
+    Priority (within scope only, NOT full text):
+      1. Article map (suspension_article_map.json) — structural
+      2. Criminal keywords OR criminal case number (刑初/刑终/刑再/刑申/刑抗)
+      3. Administrative keywords OR admin case number (行初/行终/行再/行申/行赔/行审)
+      4. Civil case number (民初/民终/民再/民申/民辖/民特/民督/民撤/民抗)
+         OR explicit civil case reference keywords
+      5. 无法识别 (including bankruptcy/enforcement/arbitration which are
+         NOT valid item-5 drilldown values — they belong under item-6)
+    """
+    # Priority 1: Check article map first (structural, always active)
     for section in ["第五项_关联案件"]:
         for lb in legal_bases:
             law = lb.get("original_law_name", "")
@@ -473,49 +602,39 @@ def _classify_related_case_type(legal_bases: list[dict], text: str) -> dict:
             mapped = _match_article_in_map(law, art, section)
             if mapped and mapped != "无法识别":
                 return {"name": mapped, "confidence": 0.9}
+
     scope = _extract_related_case_scope(text)
     if not scope:
         return {"name": "关联案件类型不明", "confidence": 0.1}
 
-    # Priority 1: Criminal — any hit in scope → immediate return
-    criminal_kws = [
-        r"刑事案件", r"刑事诉讼", r"刑事侦查", r"刑事立案",
-        r"公安机关", r"公安局", r"刑警队", r"派出所",
-        r"报案", r"受案回执", r"立案侦查",
-        r"涉嫌犯罪", r"被诈骗", r"诈骗", r"犯罪嫌疑人", r"被告人",
-        r"检察院", r"人民检察院", r"公诉",
-        r"刑事判决", r"刑事裁定", r"刑法", r"刑事诉讼法",
-    ]
-    for kw in criminal_kws:
+    # ── Priority 2: Criminal ──
+    # Criminal keywords in scope
+    for kw in _CRIMINAL_KWS:
         if re.search(kw, scope):
             return {"name": "关联刑事诉讼", "confidence": 0.85}
+    # Criminal case number in scope
+    if _CRIMINAL_CASE_PAT.search(scope):
+        return {"name": "关联刑事诉讼", "confidence": 0.82}
 
-    # Priority 2: Administrative
-    for kw in [r"行政案件", r"行政诉讼", r"行政机关", r"行政处理", r"行政复议"]:
+    # ── Priority 3: Administrative ──
+    for kw in _ADMIN_KWS:
         if re.search(kw, scope):
-            return {"name": "关联行政处理/行政复议程序", "confidence": 0.8}
+            return {"name": "关联行政诉讼", "confidence": 0.8}
+    if _ADMIN_CASE_PAT.search(scope):
+        return {"name": "关联行政诉讼", "confidence": 0.77}
 
-    # Priority 3: Bankruptcy
-    for kw in [r"破产程序", r"破产清算", r"破产重整", r"破产管理人", r"企业破产"]:
+    # ── Priority 4: Civil ──
+    # Civil case number in scope (primary signal)
+    if _CIVIL_CASE_PAT.search(scope):
+        return {"name": "关联民事诉讼", "confidence": 0.75}
+    # Explicit civil case keywords in scope
+    for kw in _CIVIL_CASE_KWS:
         if re.search(kw, scope):
-            return {"name": "关联破产程序", "confidence": 0.8}
+            return {"name": "关联民事诉讼", "confidence": 0.72}
 
-    # Priority 4: Enforcement
-    for kw in [r"执行程序", r"执行案件", r"执行异议", r"执行标的"]:
-        if re.search(kw, scope):
-            return {"name": "关联执行程序", "confidence": 0.75}
-
-    # Priority 5: Arbitration
-    for kw in [r"仲裁程序", r"仲裁庭", r"仲裁委员会", r"仲裁裁决"]:
-        if re.search(kw, scope):
-            return {"name": "关联仲裁案件", "confidence": 0.75}
-
-    # Priority 6: Civil — ONLY when scope explicitly mentions another civil case
-    for kw in [r"另案.{0,5}民事", r"民事.{0,5}另案", r"另一.{0,3}民事案件",
-                r"民事案件.{0,5}尚未审结", r"另一种民事诉讼"]:
-        if re.search(kw, scope):
-            return {"name": "关联民事诉讼", "confidence": 0.7}
-
+    # ── Priority 5: 无法识别 ──
+    # Bankruptcy, enforcement, arbitration are NOT valid item-5 drilldown values
+    # (they're handled under item-6).  If we can't determine the type, don't guess.
     return {"name": "关联案件类型不明", "confidence": 0.1}
 
 

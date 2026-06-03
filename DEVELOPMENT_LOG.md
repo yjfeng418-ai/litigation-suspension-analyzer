@@ -141,6 +141,78 @@ Database diagnosis confirmed:
 
 ---
 
+## 2026-06-03 - Bugfix: Improve Related Case Type Detection with Case Numbers
+
+### Goal
+
+Fix 235 of 299 `related_case` documents showing "无法识别" in drilldown — the old `_extract_related_case_scope()` was too narrow (strict regex with char limits that failed on real documents with long case numbers/party names) and `_classify_related_case_type()` only matched explicit "另案民事诉讼/民事案件" keywords, ignoring case numbers like 民初/民终/民再 that are the primary signal in practice.
+
+### Root Cause
+
+1. `_extract_related_case_scope()`: Strict regex patterns like `本案.{0,80}必须|需.{0,50}以...审理...结果...为|依据` had char limits that were exceeded by long case numbers (`（2025）鲁0303民初13062号`) and party names. The second pattern branch also failed because `以...为依据` patterns in actual documents use varied phrasing ("为前提", "待...审结", etc.).
+
+2. `_classify_related_case_type()`: Civil detection relied on explicit keywords like `另案.{0,5}民事` — but most Chinese judgments identify associated cases by case number (e.g. `（2025）鲁0303民初13062号`) where `民初`/`民终`/`民再`/`民申` unambiguously indicate civil case type. The old code also included bankruptcy/enforcement/arbitration as item-5 drilldown options, which then normalized to "无法识别" anyway (they're item-6).
+
+### Completed
+
+- Rewrote `_extract_related_case_scope()` — sentence-based extraction:
+  - Split text into sentences; scan each for related-case indicator keywords (19 patterns covering "以...为依据/为前提", "尚未审结", "待...审结", "以...案件审理结果", etc.)
+  - Collect indicator-bearing sentences + 1 neighbour on each side
+  - Fallback 1: search near 153/150 article-5 references
+  - Fallback 2: sentences containing "中止" + "案"
+  - Never falls back to full text
+  - Excludes headers, court name lines, signature lines
+
+- Rewrote `_classify_related_case_type()` — case-number-based priority:
+  - Priority 1: Article map (suspension_article_map.json) — unchanged
+  - Priority 2: Criminal keywords OR criminal case number (刑初/刑终/刑再/刑申/刑抗) → 刑事诉讼
+  - Priority 3: Administrative keywords OR admin case number (行初/行终/行再/行申/行赔/行审) → 行政先决
+  - Priority 4: Civil case number (民初/民终/民再/民申/民辖/民特/民督/民撤/民抗) OR explicit civil keywords → 民事案件
+  - Priority 5: 无法识别 (including bankruptcy/enforcement/arbitration — removed as they're NOT valid item-5 drilldown values)
+  - Added compiled regex constants for case number detection (`_CIVIL_CASE_PAT`, `_CRIMINAL_CASE_PAT`, `_ADMIN_CASE_PAT`)
+  - Moved keyword lists to module-level constants for clarity
+
+- All case number/keyword detection is restricted to `scope` (never full text)
+
+### Files Modified
+
+- `backend/services/reason_classifier.py` — rewritten `_extract_related_case_scope()` + `_classify_related_case_type()`
+
+### Tests / Checks
+
+- 14 function-level tests: ALL PASS (9 positive + 5 negative)
+  - T1-T2: Civil case number (民初/民终) → 民事案件 ✓
+  - T3-T4: Criminal keywords → 刑事诉讼 ✓
+  - T5-T6: Administrative keywords → 行政先决 ✓
+  - T7: No case number/type → 无法识别 ✓
+  - T8-T9: 民再/刑初 case number → correct ✓
+  - N1: 民事诉讼法 ≠ 民事案件 ✓
+  - N2: 民事裁定书 ≠ 民事案件 ✓
+  - N3: 民初+被告人 → 民事案件 (刑事 not falsely triggered) ✓
+  - N4: No related keywords → 无法识别 ✓
+  - N5: 行终 case number → 行政先决 ✓
+
+- 20-document database sample test:
+  - Old 无法识别: 20 → New: 民事案件=4, 行政先决=2, 仍无法识别=14
+  - Improvement rate: 6/20 (30%)
+  - 4 civil detections all via 民初 case number in scope ✓
+  - 2 admin detections all via 行终 case number in scope ✓
+  - 14 still 无法识别: genuinely no signal in scope (no case number, no type keyword) — correct behavior
+  - 民事诉讼法误识别: 0 ✓
+  - 旧标签泄露: 0 ✓
+
+### Known Issues
+
+- Some documents that are clearly civil (e.g. "道路交通事故责任纠纷") but lack case numbers and explicit "民事案件/民事诉讼" labels remain 无法识别.  This is by design — we don't guess from context.
+- Backfill needed: ~235 documents still have `related_case_type = 无法识别` in the database.  Re-running classification with the improved scope+type logic would recover those with case numbers in scope.
+
+### Next Recommended Step
+
+1. Full backfill of `related_case_type` drilldown for the 235 无法识别 documents
+2. Import new documents and verify end-to-end classification pipeline
+
+---
+
 ## 2026-05-23 - Phase 5: Manual Correction Module
 
 ### Goal
