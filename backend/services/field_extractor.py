@@ -191,20 +191,29 @@ def _extract_document_title(text: str) -> str | None:
 
 
 def _extract_document_type(text: str) -> str:
-    text_all = text[:2000]
+    # Search in the ruling conclusion region — from near the LAST
+    # "裁定如下/判决如下" to end of text.  This avoids matching
+    # party arguments or procedural history in the document body.
+    search_text = text
+    ruling_matches = list(re.finditer(r"(?:裁定如下|判决如下)", text))
+    if ruling_matches:
+        last_ruling = ruling_matches[-1]
+        start = max(0, last_ruling.start() - 300)
+        end = min(len(text), last_ruling.end() + 300)
+        search_text = text[start:end]
 
     types_check = [
         ("不予中止诉讼", ["不予中止", "不准中止"]),
-        ("驳回中止申请", ["驳回.*?中止", "中止.*?申请.*?驳回"]),
-        ("裁定中止诉讼", ["中止.*?诉讼|诉讼.*?中止|裁定.*?中止"]),
-        ("执行中止", ["执行.*?中止|中止执行"]),
-        ("仲裁程序中止", ["仲裁.*?中止"]),
+        ("驳回中止申请", ["驳回.{0,30}中止", "中止.{0,30}申请.{0,10}驳回"]),
+        ("裁定中止诉讼", ["中止.{0,10}诉讼", "诉讼.{0,10}中止", "裁定.{0,10}中止"]),
+        ("执行中止", ["执行.{0,10}中止", "中止执行"]),
+        ("仲裁程序中止", ["仲裁.{0,10}中止"]),
         ("恢复审理", ["恢复审理", "恢复诉讼"]),
     ]
 
     for type_name, keywords in types_check:
         for kw in keywords:
-            if re.search(kw, text_all):
+            if re.search(kw, search_text, re.DOTALL):
                 return type_name
 
     return "其他/无法识别"
