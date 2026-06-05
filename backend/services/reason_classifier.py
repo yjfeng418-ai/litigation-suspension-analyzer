@@ -562,6 +562,7 @@ def _extract_related_case_scope(text: str) -> str:
         r"本案必须以",
         r"需(?:以|待|等待|根据).{0,30}结果",
         r"(?:立案|受案|报案|侦查|涉嫌).{0,5}(?:侦查|调查)",
+        r"(?:仲裁|仲裁案件|仲裁程序|仲裁庭|仲裁委).{0,30}(?:审理|处理|程序|案件|结果)",
     ]
 
     indicator_indices: set[int] = set()
@@ -632,10 +633,10 @@ def _classify_related_case_type(legal_bases: list[dict], text: str) -> dict:
       1. Article map (suspension_article_map.json) — structural
       2. Criminal keywords OR criminal case number (刑初/刑终/刑再/刑申/刑抗)
       3. Administrative keywords OR admin case number (行初/行终/行再/行申/行赔/行审)
-      4. Civil case number (民初/民终/民再/民申/民辖/民特/民督/民撤/民抗)
+      4. Arbitration keywords (仲裁案件 / 仲裁程序 / 仲裁庭) in scope
+      5. Civil case number (民初/民终/民再/民申/民辖/民特/民督/民撤/民抗)
          OR explicit civil case reference keywords
-      5. 无法识别 (including bankruptcy/enforcement/arbitration which are
-         NOT valid item-5 drilldown values — they belong under item-6)
+      6. 无法识别
     """
     # Priority 1: Check article map first (structural, always active)
     for section in ["第五项_关联案件"]:
@@ -666,7 +667,14 @@ def _classify_related_case_type(legal_bases: list[dict], text: str) -> dict:
     if _ADMIN_CASE_PAT.search(scope):
         return {"name": "关联行政诉讼", "confidence": 0.77}
 
-    # ── Priority 4: Civil ──
+    # ── Priority 4: Arbitration ──
+    # "仲裁案件 / 仲裁程序 / 仲裁庭" in the suspension reason scope
+    # indicates the associated case is an arbitration proceeding.
+    for kw in [r"仲裁案件", r"仲裁程序", r"仲裁庭", r"仲裁委", r"商事仲裁"]:
+        if re.search(kw, scope):
+            return {"name": "关联仲裁案件", "confidence": 0.75}
+
+    # ── Priority 5: Civil ──
     # Civil case number in scope (primary signal)
     if _CIVIL_CASE_PAT.search(scope):
         return {"name": "关联民事诉讼", "confidence": 0.75}
@@ -675,7 +683,7 @@ def _classify_related_case_type(legal_bases: list[dict], text: str) -> dict:
         if re.search(kw, scope):
             return {"name": "关联民事诉讼", "confidence": 0.72}
 
-    # ── Priority 5: 无法识别 ──
+    # ── Priority 6: 无法识别 ──
     # Bankruptcy, enforcement, arbitration are NOT valid item-5 drilldown values
     # (they're handled under item-6).  If we can't determine the type, don't guess.
     return {"name": "关联案件类型不明", "confidence": 0.1}
