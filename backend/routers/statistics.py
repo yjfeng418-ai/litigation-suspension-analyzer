@@ -4,7 +4,7 @@ import sys
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from database import get_db
 from models.case_record import CaseRecord
@@ -175,22 +175,32 @@ def _get_scope_case_ids(db: Session, scope: str) -> list[int]:
         return list(core_ids)
 
     # Extended: add documents whose LegalBasis hits special article map (excluding already-core)
+    # Use Python-side normalization because OCR introduces whitespace/bracket variants
+    # that break SQL contains() — same _normalize_for_match() logic as reason_classifier.
     extended_ids = set()
     if article_entries:
-        for entry in article_entries:
-            kw = entry.get("law_keyword", "")
-            art = entry.get("article", "")
-            if not kw or not art:
-                continue
-            rows = db.query(ScopeCR.case_id).join(
+        # Fetch all non-core legal bases with matching article numbers
+        ext_articles = {e.get("article", "") for e in article_entries if e.get("article")}
+        if ext_articles:
+            rows = db.query(ScopeCR.case_id, ScopeLB.original_law_name, ScopeLB.original_article_number).join(
                 ScopeLB, ScopeCR.case_id == ScopeLB.case_id
             ).filter(
-                ScopeLB.original_law_name.contains(kw),
-                ScopeLB.original_article_number == art
+                ScopeLB.original_article_number.in_(ext_articles),
+                ~ScopeCR.case_id.in_(core_ids) if core_ids else True,
             ).distinct().all()
-            for r in rows:
-                if r[0] not in core_ids:
-                    extended_ids.add(r[0])
+            for cid, law_name, art in rows:
+                if cid in core_ids:
+                    continue
+                nlaw = normalize_law_name(law_name or "")
+                if not nlaw:
+                    continue
+                for entry in article_entries:
+                    if entry.get("article") != art:
+                        continue
+                    nkw = normalize_law_name(entry.get("law_keyword", ""))
+                    if nkw and nkw in nlaw:
+                        extended_ids.add(cid)
+                        break
 
     all_scope_ids = core_ids | extended_ids
     return list(all_scope_ids)
