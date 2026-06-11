@@ -64,15 +64,37 @@ interface FilterValues {
   batches: { batch_id: number; batch_name: string; imported_at: string | null }[];
 }
 
+function wrapChineseLabel(text: string, maxCharsPerLine: number = 10): string {
+  if (!text || text.length <= maxCharsPerLine) return text;
+  const lines: string[] = [];
+  let remaining = text;
+  while (remaining.length > maxCharsPerLine) {
+    lines.push(remaining.slice(0, maxCharsPerLine));
+    remaining = remaining.slice(maxCharsPerLine);
+  }
+  if (remaining) lines.push(remaining);
+  return lines.join('\n');
+}
+
 function pieOption(data: StatItem[], title: string) {
+  const total = data.reduce((s, x) => s + x.value, 0) || 1;
   return {
     title: { text: title, left: 'center', textStyle: { fontSize: 14 } },
     tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
-    legend: { orient: 'vertical', left: 0, top: 30, textStyle: { fontSize: 11 } },
+    legend: { orient: 'vertical', left: 2, top: 30, itemGap: 18, textStyle: { fontSize: 11, lineHeight: 18 } },
     series: [{
-      type: 'pie', radius: ['35%', '65%'], center: ['55%', '55%'],
-      data: data.map(d => ({ name: d.name, value: d.value })),
-      label: { formatter: '{b}\n{d}%', fontSize: 10 },
+      type: 'pie', radius: ['30%', '60%'], center: ['58%', '55%'],
+      avoidLabelOverlap: true,
+      labelLayout: { hideOverlap: false },
+      data: data.map(d => {
+        const pct = (d.value / total * 100).toFixed(1);
+        const label = d.name + '\n' + pct + '%';
+        return {
+          name: d.name, value: d.value,
+          label: { show: true, formatter: wrapChineseLabel(label, 10), fontSize: 10 },
+        };
+      }),
+      labelLine: { length: 20, length2: 30 },
     }],
   };
 }
@@ -289,7 +311,7 @@ export default function Dashboard() {
       </div>
 
       {/* Preset Charts Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
         <div style={{ border: '1px solid #eee', padding: 4 }}>
           <ChartBox option={barOption(data.year_stats, '案件年份分布')} deps={[data]} />
         </div>
