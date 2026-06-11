@@ -31,7 +31,7 @@ export default function Export() {
       if (selectedBatches) params.append('batch_ids', selectedBatches);
       if (correctionStatus && format !== 'stats') params.append('correction_status', correctionStatus);
 
-      const url = `/api/export/${format}?${params.toString()}`;
+      const url = `/export/${format}?${params.toString()}`;
       const response = await api.get(url, { responseType: format === 'csv' ? 'text' : 'blob' });
 
       const extMap: Record<string, string> = {
