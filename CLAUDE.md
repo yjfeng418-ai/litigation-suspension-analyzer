@@ -8,11 +8,11 @@ Read SPEC.md before making any code changes. Read DEVELOPMENT_LOG.md for full hi
 
 ```bash
 # Backend
-cd d:\litigation-suspension-analyzer\backend
+cd "D:\Claude projects\litigation-suspension-analyzer\backend"
 uvicorn main:app --host 127.0.0.1 --port 8000
 
 # Frontend
-cd d:\litigation-suspension-analyzer\frontend
+cd "D:\Claude projects\litigation-suspension-analyzer\frontend"
 npm run dev
 # Browser: http://localhost:5173
 ```
@@ -23,17 +23,21 @@ npm run dev
 - Backend: Python 3.12 + FastAPI + SQLAlchemy + SQLite
 - DB path: `backend/data/data.db`
 
-## Current State (2026-06-01)
+## Current State (2026-06-12)
 
 - **Branch**: `master`
-- **Latest tag**: `v0.4.0`
-- **Latest commit**: `f539ade` fix: restore keyword fallback for related case type classification
-- Working tree: clean
+- **Latest tag**: `v0.5.0` (points to `b051a93`)
+- **Latest commit**: `09046f1` feat: add private lending keyword variants for article 7 mapping
+- **Commits since v0.5.0**: 3 (`fdb560e` → `1569516` → `09046f1`)
+- Working tree: **dirty**
+  - `frontend/src/pages/Dashboard.tsx` — 饼图标签换行 + 间距优化（未提交）
+  - `frontend/src/pages/Export.tsx` — 修复双重 `/api` 前缀 bug（未提交）
+  - `_test_import.txt` — 临时测试文件（未跟踪，不应提交）
 
 ## Project Structure
 
 ```
-d:\litigation-suspension-analyzer\
+D:\Claude projects\litigation-suspension-analyzer\
 ├── SPEC.md                 # MVP product spec
 ├── CLAUDE.md               # This file
 ├── DEVELOPMENT_LOG.md      # Full dev history
