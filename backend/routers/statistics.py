@@ -31,9 +31,6 @@ _OTHER_KW_CATEGORIES: list[tuple[str, list[str]]] = [
         r"鉴定", r"司法鉴定", r"评估", r"审计",
         r"造价鉴定", r"笔迹鉴定", r"工程造价", r"检测", r"鉴定意见",
     ]),
-    ("继承人 / 遗产继承", [
-        r"继承人", r"继承", r"遗产", r"遗嘱继承", r"法定继承", r"等待继承人",
-    ]),
     ("送达障碍 / 下落不明", [
         r"送达", r"公告送达", r"域外送达", r"涉外送达",
         r"无法送达", r"送达不能", r"下落不明", r"地址不明",
@@ -45,20 +42,10 @@ _OTHER_KW_CATEGORIES: list[tuple[str, list[str]]] = [
     ("履行安排 / 分期履行", [
         r"履行中", r"履行安排", r"分期履行", r"正在履行", r"达成协议",
     ]),
-    ("权属 / 权利状态争议", [
-        r"权属", r"权利状态", r"权利归属", r"权利人", r"所有权", r"股权",
-    ]),
-    ("疫情 / 不可抗力 / 自然灾害", [
+    ("疫情 / 自然灾害", [
         r"疫情", r"新冠", r"防疫", r"隔离", r"封控",
         r"不可抗力", r"自然灾害", r"地震", r"洪水", r"台风",
         r"突发公共卫生", r"客观原因", r"无法参加诉讼", r"不可抗拒",
-    ]),
-    ("主体资格 / 当事人变动", [
-        r"主体资格", r"当事人资格", r"诉讼主体",
-        r"当事人变更", r"变更当事人", r"追加当事人",
-        r"当事人死亡", r"一方死亡",
-        r"权利义务承受", r"权利承受", r"义务承受", r"承受人", r"诉讼承担",
-        r"清算组", r"清算", r"管理人", r"破产管理人",
     ]),
 ]
 
@@ -93,6 +80,12 @@ def _compute_other_kw_breakdown(
     for cid, text in doc_map.items():
         scoped = _extract_suspension_context(text)
         search_text = scoped if scoped else text
+        # Cut off boilerplate legal appendix to avoid keyword false matches
+        # (e.g. "继承人" in "(一)一方当事人死亡，需要等待继承人..." inside the
+        # court-clerk-appended full text of Article 153, not the ruling itself)
+        m = re.search(r'\n附[：:\s]*相关法律条文|\n\d+/\d+\s+下载日期', search_text)
+        if m:
+            search_text = search_text[:m.start()]
         matched_any = False
         for cat, kws in _OTHER_KW_CATEGORIES:
             for kw in kws:
@@ -119,6 +112,25 @@ def _compute_other_kw_breakdown(
     })
     result.sort(key=lambda x: -x["value"])
     return result
+
+
+def _extract_year_from_case_number_str(case_number: str | None) -> int | None:
+    """Extract 4-digit filing year from a stored case number string."""
+    if not case_number:
+        return None
+    import datetime as _dt
+    current_year = _dt.datetime.now().year
+    m = re.search(r"[\[（(［]\s*(\d{4})\s*[\]）)］]", case_number)
+    if m:
+        y = int(m.group(1))
+        if 1990 <= y <= current_year:
+            return y
+    m = re.search(r"(\d{4})", case_number)
+    if m:
+        y = int(m.group(1))
+        if 1990 <= y <= current_year:
+            return y
+    return None
 
 
 def normalize_law_name(name: str | None) -> str:
@@ -299,9 +311,24 @@ def overview(
     base = _apply_filters(base, db, filters)
     # deleted_at / orphan exclusion is now handled inside _apply_filters
 
-    # Year stats
-    year_rows = base.with_entities(CaseRecord.decision_year, func.count()).group_by(CaseRecord.decision_year).order_by(CaseRecord.decision_year).all()
-    year_stats = [{"name": str(r[0]) if r[0] else "年份不明", "value": r[1]} for r in year_rows]
+    # Year stats — extract year from case_number as primary source,
+    # fall back to decision_year when case_number is unavailable.
+    year_rows = base.with_entities(
+        CaseRecord.case_number, CaseRecord.decision_year
+    ).all()
+    year_counter: dict[str, int] = {}
+    for cn, dy in year_rows:
+        y = _extract_year_from_case_number_str(cn)
+        if y:
+            year_counter[str(y)] = year_counter.get(str(y), 0) + 1
+        elif dy:
+            year_counter[str(dy)] = year_counter.get(str(dy), 0) + 1
+        else:
+            year_counter["年份不明"] = year_counter.get("年份不明", 0) + 1
+    year_stats = [
+        {"name": k, "value": v}
+        for k, v in sorted(year_counter.items(), key=lambda x: (x[0] == "年份不明", x[0]))
+    ]
 
     # Primary reason stats
     reason_base = base.join(SuspensionReason, CaseRecord.case_id == SuspensionReason.case_id)
