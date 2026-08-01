@@ -58,12 +58,20 @@ def extract_all_fields(text: str, file_name: str = "") -> dict[str, Any]:
     result["case_number"] = _extract_case_number(text)
     score("high" if result["case_number"] else "low")
 
+    # Extract year from case number as primary source (case filing year is the
+    # standard year for Chinese legal statistics). Fall back to decision date year.
+    case_number_year = _extract_year_from_case_number(result["case_number"]) if result["case_number"] else None
+
     result["document_type"] = _extract_document_type(text)
     result["decision_result"] = result["document_type"]
     score("high" if result["document_type"] != "其他/无法识别" else "low")
 
     date = _extract_decision_date(text)
-    if date:
+    if case_number_year:
+        result["decision_year"] = case_number_year
+        result["decision_date"] = date.date() if date else None
+        score("high")
+    elif date:
         result["decision_date"] = date.date()
         result["decision_year"] = date.year
         score("high")
@@ -174,6 +182,26 @@ def _extract_case_number(text: str) -> str | None:
     m = re.search(r"案\s*号[：:]\s*(.{5,40})", text)
     if m:
         return m.group(1).strip()
+    return None
+
+
+def _extract_year_from_case_number(case_number: str) -> int | None:
+    """Extract the 4-digit filing year from a case number like (2024)京0105民初12345号."""
+    if not case_number:
+        return None
+    m = re.search(r"[\[（(［]\s*(\d{4})\s*[\]）)］]", case_number)
+    if m:
+        y = int(m.group(1))
+        current_year = datetime.now().year
+        if 1990 <= y <= current_year:
+            return y
+    # Fallback: first 4-digit number in the string
+    m = re.search(r"(\d{4})", case_number)
+    if m:
+        y = int(m.group(1))
+        current_year = datetime.now().year
+        if 1990 <= y <= current_year:
+            return y
     return None
 
 
