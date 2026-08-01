@@ -118,9 +118,17 @@ def export_excel_field_data(
 @router.get("/excel/stats")
 def export_excel_stats(batch_ids: str = "", db: Session = Depends(get_db)):
     from openpyxl import Workbook
-    from routers.statistics import overview
+    from routers.statistics import overview, legal_basis_stats as _lb_stats_fn
 
     stats = overview(batch_ids=batch_ids, db=db)
+
+    # Fetch legal basis stats with same params
+    lb_params = {"batch_ids": batch_ids, "sample_scope": "core_plus_extended"}
+    lb_stats = _lb_stats_fn(
+        batch_ids=batch_ids,
+        sample_scope="core_plus_extended",
+        db=db,
+    )
 
     wb = Workbook()
     ws = wb.active
@@ -144,6 +152,41 @@ def export_excel_stats(batch_ids: str = "", db: Session = Depends(get_db)):
     write_section("程序阶段", stats["procedure_stage_stats"])
     write_section("申请主体", stats["applicant_stats"])
     write_section("辅助标签", stats["tag_stats"])
+
+    # Legal basis stats
+    by_law = lb_stats.get("by_law_name", [])
+    if by_law:
+        ws.append(["法律依据——按法律名称"])
+        ws.append(["法律名称", "类型", "出现次数", "出现占比", "涉及文书", "文书占比"])
+        for item in by_law:
+            ws.append([
+                item.get("name", ""),
+                item.get("type", ""),
+                item.get("occurrence_count", 0),
+                f"{item.get('occurrence_ratio', 0) * 100:.1f}%",
+                item.get("document_count", 0),
+                f"{item.get('document_ratio', 0) * 100:.1f}%",
+            ])
+        ws.append([])
+
+    by_cit = lb_stats.get("by_citation", [])
+    if by_cit:
+        ws.append(["法律依据——按条款引用（前50项）"])
+        ws.append(["引用法条", "法律名称", "条款", "类型", "出现次数", "出现占比", "涉及文书", "文书占比"])
+        for item in by_cit[:50]:
+            ws.append([
+                item.get("citation", ""),
+                item.get("law_name", ""),
+                item.get("article", ""),
+                item.get("type", ""),
+                item.get("occurrence_count", 0),
+                f"{item.get('occurrence_ratio', 0) * 100:.1f}%",
+                item.get("document_count", 0),
+                f"{item.get('document_ratio', 0) * 100:.1f}%",
+            ])
+        ws.append([])
+
+    ws.append(["待校对法律依据", lb_stats.get("pending_count", 0)])
     ws.append(["样本总量", stats["total"]])
 
     output = io.BytesIO()
@@ -208,7 +251,47 @@ def export_word_report(batch_ids: str = "", db: Session = Depends(get_db)):
             row[1].text = str(d["value"])
             row[2].text = f"{d['value']/total*100:.1f}%" if total > 0 else "0%"
 
-    doc.add_heading("九、附录：字段说明", level=1)
+    # Legal basis section
+    from routers.statistics import legal_basis_stats as _lb_stats_fn
+    lb_stats = _lb_stats_fn(
+        batch_ids=batch_ids,
+        sample_scope="core_plus_extended",
+        db=db,
+    )
+    doc.add_heading("九、法律依据统计", level=2)
+    lb_total = sum(item.get("occurrence_count", 0) for item in lb_stats.get("by_citation", []))
+    doc.add_paragraph(f"已确认法律依据引用次数: {lb_total}")
+    doc.add_paragraph(f"待校对法律依据: {lb_stats.get('pending_count', 0)} 条")
+
+    by_law = lb_stats.get("by_law_name", [])
+    if by_law:
+        doc.add_heading("按法律名称", level=3)
+        lb_table = doc.add_table(rows=1, cols=5)
+        lb_hdr = lb_table.rows[0].cells
+        lb_hdr[0].text = "法律名称"; lb_hdr[1].text = "类型"; lb_hdr[2].text = "出现次数"; lb_hdr[3].text = "涉及文书"; lb_hdr[4].text = "文书占比"
+        for item in by_law:
+            row = lb_table.add_row().cells
+            row[0].text = str(item.get("name", ""))
+            row[1].text = str(item.get("type", ""))
+            row[2].text = str(item.get("occurrence_count", 0))
+            row[3].text = str(item.get("document_count", 0))
+            row[4].text = f"{item.get('document_ratio', 0) * 100:.1f}%"
+
+    by_cit = lb_stats.get("by_citation", [])
+    if by_cit:
+        doc.add_heading("按条款引用（前30项）", level=3)
+        cit_table = doc.add_table(rows=1, cols=5)
+        cit_hdr = cit_table.rows[0].cells
+        cit_hdr[0].text = "引用法条"; cit_hdr[1].text = "出现次数"; cit_hdr[2].text = "涉及文书"; cit_hdr[3].text = "文书占比"; cit_hdr[4].text = "来源"
+        for item in by_cit[:30]:
+            row = cit_table.add_row().cells
+            row[0].text = str(item.get("citation", ""))
+            row[1].text = str(item.get("occurrence_count", 0))
+            row[2].text = str(item.get("document_count", 0))
+            row[3].text = f"{item.get('document_ratio', 0) * 100:.1f}%"
+            row[4].text = str(item.get("type", ""))
+
+    doc.add_heading("十、附录：字段说明", level=1)
     for label in EXPORT_HEADERS:
         doc.add_paragraph(label, style="List Bullet")
 
@@ -258,6 +341,14 @@ def export_pdf_report(batch_ids: str = "", db: Session = Depends(get_db)):
         ("申请主体分布", stats.get("applicant_stats", [])),
     ]
 
+    # Fetch legal basis stats for PDF
+    from routers.statistics import legal_basis_stats as _lb_stats_fn
+    lb_stats = _lb_stats_fn(
+        batch_ids=batch_ids,
+        sample_scope="core_plus_extended",
+        db=db,
+    )
+
     for title, data in sections:
         elements.append(Paragraph(title, styles['Heading2']))
         total = sum(d["value"] for d in data) if data else 0
@@ -273,6 +364,35 @@ def export_pdf_report(batch_ids: str = "", db: Session = Depends(get_db)):
             ('FONTSIZE', (0, 0), (-1, -1), 9),
         ]))
         elements.append(t)
+        elements.append(Spacer(1, 4*mm))
+
+    # Legal basis section for PDF
+    elements.append(Paragraph("法律依据统计", styles['Heading2']))
+    lb_total = sum(item.get("occurrence_count", 0) for item in lb_stats.get("by_citation", []))
+    elements.append(Paragraph(f"已确认法律依据引用次数: {lb_total}", styles['Normal']))
+    elements.append(Paragraph(f"待校对法律依据: {lb_stats.get('pending_count', 0)} 条", styles['Normal']))
+    elements.append(Spacer(1, 2*mm))
+
+    by_law = lb_stats.get("by_law_name", [])
+    if by_law:
+        elements.append(Paragraph("按法律名称", styles['Heading3']))
+        lb_table_data = [["法律名称", "类型", "出现", "文书", "占比"]]
+        for item in by_law[:20]:
+            lb_table_data.append([
+                str(item.get("name", ""))[:40],
+                str(item.get("type", ""))[:20],
+                str(item.get("occurrence_count", 0)),
+                str(item.get("document_count", 0)),
+                f"{item.get('document_ratio', 0) * 100:.1f}%",
+            ])
+        t2 = Table(lb_table_data, colWidths=[200, 70, 50, 50, 50])
+        t2.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#4472C4')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+            ('FONTSIZE', (0, 0), (-1, -1), 8),
+        ]))
+        elements.append(t2)
         elements.append(Spacer(1, 4*mm))
 
     doc.build(elements)
